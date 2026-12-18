@@ -1,0 +1,118 @@
+// Package app собирает FairyDock: настройки, окно fairy и док.
+package app
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+
+	"github.com/myparsleycat/fairy"
+
+	"github.com/Gemorroj/FairyDock/internal/config"
+	"github.com/Gemorroj/FairyDock/internal/dock"
+	"github.com/Gemorroj/FairyDock/internal/win32"
+)
+
+// instanceID — идентификатор единственного экземпляра приложения.
+const instanceID = "com.gemorroj.fairydock"
+
+// Run запускает FairyDock и блокирует поток до выхода из программы.
+func Run() (err error) {
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("каталог настроек %s: %w", dir, err)
+	}
+	closeLog := setupLog(dir)
+	defer func() {
+		if err != nil {
+			log.Printf("ошибка запуска: %v", err)
+		}
+		closeLog()
+	}()
+
+	cfgPath := filepath.Join(dir, config.FileName)
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+
+	var d *dock.Dock
+
+	// Повторный запуск программы не открывает второе окно, а показывает уже
+	// работающий док (см. onLaunch ниже).
+	first, err := fairy.SingleInstance(instanceID, func(fairy.Launch) {
+		fairy.Go(func() {
+			if d != nil {
+				d.Peek()
+			}
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("single instance: %w", err)
+	}
+	if !first {
+		return nil
+	}
+
+	err = fairy.Main(func() error {
+		w, err := fairy.NewWindow(fairy.Options{
+			Title:       config.AppName,
+			Width:       200,
+			Height:      600,
+			Frameless:   true,
+			Transparent: true,
+			StartHidden: true,
+			Background:  fairy.Transparent,
+			View: func(cx *fairy.Cx) *fairy.El {
+				// Первый кадр fairy рисует ещё в NewWindow, до создания дока.
+				if d == nil {
+					return fairy.Box()
+				}
+				return d.View(cx)
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("окно дока: %w", err)
+		}
+		// Стиль окна меняем, пока оно скрыто: иначе кнопка на панели задач
+		// могла бы успеть появиться.
+		if err := win32.DockWindowStyle(w.HWND()); err != nil {
+			return err
+		}
+		d = dock.New(w, cfg, cfgPath)
+		if err := d.Start(); err != nil {
+			return fmt.Errorf("запуск дока: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		// Программа не дошла до UI — отпускаем единственный экземпляр, чтобы
+		// следующий запуск не ждал завершения этого процесса.
+		fairy.ReleaseSingleInstance()
+	}
+	return err
+}
+
+// setupLog направляет лог в %APPDATA%\FairyDock\fairydock.log: у GUI-программы
+// нет консоли, а ошибки запуска и загрузки значков стоит сохранять. Файл
+// перезаписывается при каждом старте.
+func setupLog(dir string) (closeLog func()) {
+	prevWriter := log.Writer()
+	prevFlags := log.Flags()
+	f, err := os.OpenFile(filepath.Join(dir, "fairydock.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		log.Printf("лог-файл недоступен: %v", err)
+		return func() {}
+	}
+	log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
+	log.SetOutput(f)
+	return func() {
+		log.SetOutput(prevWriter)
+		log.SetFlags(prevFlags)
+		_ = f.Close()
+	}
+}

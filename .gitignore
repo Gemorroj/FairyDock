@@ -1,0 +1,25 @@
+# Сборка
+/bin/
+/dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Покрытие и профили
+coverage.*
+*.prof
+
+# IDE
+.idea/
+.vscode/
+
+# Логи и временные файлы
+*.log
+*.tmp
+
+# ИИ
+.ai/

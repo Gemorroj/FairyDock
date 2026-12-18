@@ -1,0 +1,35 @@
+# FairyDock
+
+Панель с иконками у левого края экрана Windows.
+Go + [fairy](https://github.com/myparsleycat/fairy), без cgo.
+
+## Сборка
+
+Windows 10+ (amd64), Go 1.27+.
+
+```powershell
+go build -ldflags="-H=windowsgui" -o bin\fairydock.exe ./cmd/fairydock
+go test ./...
+go vet ./...
+```
+
+## Настройки
+
+Настройки и лог: `%APPDATA%\FairyDock\` (`config.json` создаётся при первом запуске, лог — `fairydock.log`).
+
+```json
+{
+  "iconSize": 48,
+  "zoomSize": 112,
+  "zoomWidth": 2,
+  "zoomDurationMs": 150,
+  "padding": 8,
+  "hideDelayMs": 300,
+  "items": [
+    { "path": "C:\\Apps\\Firefox.lnk", "title": "Firefox" },
+    { "path": "C:\\Apps\\Max.lnk" }
+  ]
+}
+```
+
+Поддерживаются `.exe` и `.lnk`; `title` необязателен.
