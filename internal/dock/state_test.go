@@ -190,7 +190,7 @@ func TestStepHoverDisablesZoomDuringFileDrag(t *testing.T) {
 	if d.hoverIdx != -1 {
 		t.Errorf("во время перетаскивания файлов hoverIdx = %d, хотели -1", d.hoverIdx)
 	}
-	for i, s := range d.slots {
+	for i, s := range d.items.slots {
 		if s.target != m.base {
 			t.Errorf("слот %d: target = %v, хотели базовый %v", i, s.target, m.base)
 		}
@@ -201,27 +201,112 @@ func TestStepHoverDisablesZoomDuringFileDrag(t *testing.T) {
 	if d.hoverIdx != 1 {
 		t.Errorf("без перетаскивания hoverIdx = %d, хотели 1", d.hoverIdx)
 	}
-	if d.slots[1].target <= m.base {
-		t.Errorf("наведённая иконка не увеличивается: target = %v", d.slots[1].target)
+	if d.items.slots[1].target <= m.base {
+		t.Errorf("наведённая иконка не увеличивается: target = %v", d.items.slots[1].target)
+	}
+}
+
+func absF(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func TestLaunchStartsBounce(t *testing.T) {
+	d, w, _ := newTestDock(t, 2, 300)
+	d.launch(1)
+	if d.items.slots[1].bounce != bounceDuration {
+		t.Errorf("после клика bounce = %v, хотели %v", d.items.slots[1].bounce, bounceDuration)
+	}
+	if !d.ticking.Load() || !w.ticking {
+		t.Error("после клика должен запуститься тик для анимации прыжка")
+	}
+
+	d.stepBounce(bounceDuration * 0.25)
+	lay := d.layout()
+	pad := d.metrics().pad
+	if off := lay.icons[1].x - pad; off <= 0 {
+		t.Errorf("иконка не отпрыгнула: смещение %v", off)
+	}
+	if lay.winW < lay.icons[1].x+lay.icons[1].w {
+		t.Errorf("окно %v не вмещает прыгающую иконку", lay.winW)
+	}
+
+	d.stepBounce(bounceDuration)
+	if d.items.slots[1].bounce != 0 {
+		t.Errorf("прыжок не завершился: bounce = %v", d.items.slots[1].bounce)
+	}
+	if off := d.layout().icons[1].x - pad; off != 0 {
+		t.Errorf("после прыжка смещение %v, хотели 0", off)
+	}
+}
+
+func TestLayoutGrowsPanelWithoutMovingWindow(t *testing.T) {
+	d, _, _ := newTestDock(t, 3, 300)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	m := d.metrics()
+	restTop, _ := restLayout(m)
+	d.cursorX = 10
+	d.cursorY = restTop + m.pad + 1.5*m.base
+
+	panelW := m.base + 2*m.pad
+	panelH := 3*m.base + 2*m.pad
+	baseLay := d.layout()
+	baseBounds := d.desiredBounds()
+	if baseLay.barW != panelW || baseLay.barH != panelH {
+		t.Fatalf("в покое подложка %vx%v, хотели %vx%v", baseLay.barW, baseLay.barH, panelW, panelH)
+	}
+
+	// Увеличиваем среднюю иконку — высота подложки растёт синхронно,
+	// ширина остаётся прежней, а вертикальные границы окна не меняются.
+	d.items.slots[1].size.Set([4]float32{112})
+	lay := d.layout()
+	b := d.desiredBounds()
+	if lay.barW != panelW {
+		t.Errorf("ширина подложки изменилась: %v, хотели %v", lay.barW, panelW)
+	}
+	if lay.barH <= baseLay.barH {
+		t.Errorf("высота подложки не выросла: %v, была %v", lay.barH, baseLay.barH)
+	}
+	if absF(lay.barY+lay.barH/2-(baseLay.barY+baseLay.barH/2)) > 0.01 {
+		t.Errorf("центр подложки сместился: %v -> %v", baseLay.barY+baseLay.barH/2, lay.barY+lay.barH/2)
+	}
+	if b.y != baseBounds.y || b.h != baseBounds.h || b.x != baseBounds.x {
+		t.Errorf("окно изменило вертикальные границы: было %+v, стало %+v", baseBounds, b)
+	}
+	if lay.barY < 0 || lay.barY+lay.barH > lay.winH {
+		t.Errorf("подложка вышла за окно: barY=%v barH=%v winH=%v", lay.barY, lay.barH, lay.winH)
+	}
+	ic := lay.icons[1]
+	if ic.w <= m.base {
+		t.Fatalf("иконка не увеличилась: %v", ic.w)
+	}
+	if ic.x+ic.w <= lay.barW {
+		t.Errorf("итог иконки %v не выходит за подложку %v", ic.x+ic.w, lay.barW)
+	}
+	if lay.winW < ic.x+ic.w || lay.winH < ic.y+ic.h {
+		t.Errorf("окно %vx%v не вмещает увеличенную иконку", lay.winW, lay.winH)
 	}
 }
 
 func TestItemOperationsKeepStateInSync(t *testing.T) {
 	d, _, _ := newTestDock(t, 2, 300)
 	outdated := &fairy.Image{}
-	d.slots[0].icon = outdated
-	oldKey := iconKey(d.slots[0].item.Path)
-	d.icons[oldKey] = outdated
+	d.items.slots[0].icon = outdated
+	oldKey := iconKey(d.items.slots[0].item.Path)
+	d.icons.put(oldKey, outdated)
 	d.hoverIdx = 1
 
 	if !d.addItem(`C:\new.exe`, 0) {
 		t.Fatal("addItem не добавил элемент")
 	}
-	if len(d.slots) != 3 || len(d.cfg.Items) != 3 {
-		t.Fatalf("после добавления: slots=%d cfg=%d", len(d.slots), len(d.cfg.Items))
+	if len(d.items.slots) != 3 || len(d.cfg.Items) != 3 {
+		t.Fatalf("после добавления: slots=%d cfg=%d", len(d.items.slots), len(d.cfg.Items))
 	}
-	if d.slots[0].item.Path != `C:\new.exe` || d.cfg.Items[0].Path != `C:\new.exe` {
-		t.Errorf("элемент вставлен не туда: slot=%q cfg=%q", d.slots[0].item.Path, d.cfg.Items[0].Path)
+	if d.items.slots[0].item.Path != `C:\new.exe` || d.cfg.Items[0].Path != `C:\new.exe` {
+		t.Errorf("элемент вставлен не туда: slot=%q cfg=%q", d.items.slots[0].item.Path, d.cfg.Items[0].Path)
 	}
 	if d.hoverIdx != 2 {
 		t.Errorf("hoverIdx после вставки = %d, хотели 2", d.hoverIdx)
@@ -235,16 +320,27 @@ func TestItemOperationsKeepStateInSync(t *testing.T) {
 	if d.hoverIdx != 1 {
 		t.Errorf("hoverIdx после удаления = %d, хотели 1", d.hoverIdx)
 	}
-	if _, ok := d.icons[oldKey]; ok {
+	if d.icons.has(oldKey) {
 		t.Error("иконка удалённого элемента осталась в кэше")
 	}
-	if len(d.slots) != 2 || len(d.cfg.Items) != 2 {
-		t.Fatalf("после удаления: slots=%d cfg=%d", len(d.slots), len(d.cfg.Items))
+	if len(d.items.slots) != 2 || len(d.cfg.Items) != 2 {
+		t.Fatalf("после удаления: slots=%d cfg=%d", len(d.items.slots), len(d.cfg.Items))
 	}
 
 	// Перестановка синхронна в слотах и конфиге.
 	newIdx := d.moveSlot(0, 1)
-	if newIdx != 1 || d.slots[1].item.Path != `C:\new.exe` || d.cfg.Items[1].Path != `C:\new.exe` {
-		t.Errorf("moveSlot(0,1) = %d, slots=%q cfg=%q", newIdx, d.slots[1].item.Path, d.cfg.Items[1].Path)
+	if newIdx != 1 || d.items.slots[1].item.Path != `C:\new.exe` || d.cfg.Items[1].Path != `C:\new.exe` {
+		t.Errorf("moveSlot(0,1) = %d, slots=%q cfg=%q", newIdx, d.items.slots[1].item.Path, d.cfg.Items[1].Path)
+	}
+
+	// Позиция вне диапазона прижимается к концу и в конфиге, и в слотах.
+	if !d.addItem(`C:\last.exe`, 99) {
+		t.Fatal("addItem с позицией за пределами списка не сработал")
+	}
+	if got := d.items.slots[len(d.items.slots)-1].item.Path; got != `C:\last.exe` {
+		t.Errorf("элемент вне диапазона вставлен не в конец: %q", got)
+	}
+	if got := d.cfg.Items[len(d.cfg.Items)-1].Path; got != `C:\last.exe` {
+		t.Errorf("в конфиге элемент вне диапазона не в конце: %q", got)
 	}
 }

@@ -7,22 +7,11 @@ import (
 	"strings"
 
 	"github.com/myparsleycat/fairy"
-
-	"github.com/Gemorroj/FairyDock/internal/config"
 )
 
-// acceptDroppedFiles пропускает на док только .exe и .lnk: fairy покажет
-// курсор «нельзя» и подсветит рамку, если среди файлов есть что-то другое.
+// acceptDroppedFiles принимает любые перетащенные файлы.
 func acceptDroppedFiles(paths []string) bool {
-	if len(paths) == 0 {
-		return false
-	}
-	for _, p := range paths {
-		if !config.Supported(p) {
-			return false
-		}
-	}
-	return true
+	return len(paths) > 0
 }
 
 // onFileDrop добавляет на док файлы, перетащенные из проводника. Позиция
@@ -35,12 +24,12 @@ func (d *Dock) onFileDrop(drop fairy.FileDrop) {
 	restTop, _ := restLayout(m)
 	_, oy := d.appliedOrigin()
 	workY := oy + drop.Y
-	at := dropIndex(workY, restTop+m.pad, m.base, len(d.slots))
+	at := dropIndex(workY, restTop+m.pad, m.base, len(d.items.slots))
 
 	added := 0
 	for _, p := range drop.Paths {
 		clean := filepath.Clean(strings.TrimSpace(p))
-		if !config.Supported(clean) || !d.addItem(clean, at+added) {
+		if !d.addItem(clean, at+added) {
 			continue
 		}
 		added++
@@ -90,7 +79,7 @@ func (d *Dock) toWork(x, y float32) (float32, float32) {
 
 // startDrag начинает перетаскивание иконки idx.
 func (d *Dock) startDrag(idx int, ev fairy.DragEvent) bool {
-	if d.drag != nil || idx < 0 || idx >= len(d.slots) {
+	if d.drag != nil || idx < 0 || idx >= len(d.items.slots) {
 		return false
 	}
 	wx, wy := d.toWork(ev.X, ev.Y)
@@ -116,11 +105,12 @@ func (d *Dock) startDrag(idx int, ev fairy.DragEvent) bool {
 		y:      wy,
 		offX:   wx - (ox + ic.x + ic.w/2),
 		offY:   wy - (oy + ic.y + ic.h/2),
+		size:   clampSize(ic.w, d.cfg.IconSize, d.cfg.ZoomSize),
 	}
 	// Остальные иконки сразу возвращаем к базовому размеру: во время
 	// перетаскивания раскладка считается по слотам, без увеличения.
 	base := d.cfg.IconSize
-	for _, s := range d.slots {
+	for _, s := range d.items.slots {
 		s.target = base
 		s.size.Set([4]float32{base})
 	}
@@ -145,7 +135,7 @@ func (d *Dock) updateDragTarget() bool {
 	dr := d.drag
 	m := d.metrics()
 	restTop, restBottom := restLayout(m)
-	n := len(d.slots)
+	n := len(d.items.slots)
 
 	oldTarget, oldOver := dr.target, dr.overRemove
 	// Удаление — курсор ушёл правее панели или выше/ниже неё с запасом.

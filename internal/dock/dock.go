@@ -7,10 +7,6 @@ import (
 	"log"
 	"math"
 	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,6 +39,7 @@ type slot struct {
 	icon   *fairy.Image
 	size   *motion.Track // один компонент: текущий размер иконки в логических px
 	target float32       // желаемый размер иконки в логических px
+	bounce float32       // оставшееся время прыжка после клика, секунды
 }
 
 // dragState — состояние перетаскивания иконки внутри дока.
@@ -52,28 +49,24 @@ type dragState struct {
 	overRemove bool    // курсор в зоне удаления
 	x, y       float32 // курсор в логических координатах рабочей области
 	offX, offY float32 // смещение курсора от центра иконки при захвате
+	size       float32 // размер перетаскиваемой иконки (как при захвате)
 }
 
-// Dock — состояние и логика дока. Всё, кроме watchCursor и iconWorker,
-// выполняется на UI-потоке fairy; с горутинами связь через atomic и fairy.Go.
+// Dock — состояние и логика дока. Всё, кроме watchCursor и воркера значков
+// (iconStore), выполняется на UI-потоке fairy; с горутинами связь через
+// atomic и fairy.Go.
 type Dock struct {
-	w           window
-	pf          platform
-	extractIcon func(string) (image.Image, error)
-	cfg         *config.Config
-	cfgPath     string
+	w   window
+	pf  platform
+	cfg *config.Config
+	// cfgPath — путь к config.json для сохранения изменений списка.
+	cfgPath string
 
 	scale float32    // физических пикселей на логический
 	work  win32.Rect // рабочая область первичного монитора, физические пиксели
 
-	slots   []*slot
-	icons   map[string]*fairy.Image // кэш иконок по пути в нижнем регистре
-	pending map[string]bool         // иконки, которые ещё загружаются
-	// Очередь запросов воркеру иконок не ограничена по длине, чтобы не терять
-	// запросы при большом числе элементов; iconWake будит воркер.
-	iconMu    sync.Mutex
-	iconQueue []string
-	iconWake  chan struct{}
+	items *itemList
+	icons *iconStore
 
 	hoverIdx int // индекс иконки под курсором или -1
 
@@ -112,21 +105,17 @@ func New(w *fairy.Window, cfg *config.Config, cfgPath string) *Dock {
 // newDock создаёт Dock с явными зависимостями; используется в тестах с
 // поддельными окном и платформой.
 func newDock(w window, pf platform, extract func(string) (image.Image, error), cfg *config.Config, cfgPath string) *Dock {
+	icons := newIconStore(extract)
 	d := &Dock{
-		w:           w,
-		pf:          pf,
-		extractIcon: extract,
-		cfg:         cfg,
-		cfgPath:     cfgPath,
-		icons:       make(map[string]*fairy.Image),
-		pending:     make(map[string]bool),
-		iconWake:    make(chan struct{}, 1),
-		hoverIdx:    -1,
-		slide:       motion.NewTrack(1, 0.001),
-		debug:       os.Getenv("FAIRYDOCK_DEBUG") != "",
-	}
-	for _, it := range cfg.Items {
-		d.slots = append(d.slots, newSlot(it, cfg.IconSize))
+		w:        w,
+		pf:       pf,
+		cfg:      cfg,
+		cfgPath:  cfgPath,
+		items:    newItemList(cfg, icons),
+		icons:    icons,
+		hoverIdx: -1,
+		slide:    motion.NewTrack(1, 0.001),
+		debug:    os.Getenv("FAIRYDOCK_DEBUG") != "",
 	}
 	d.slide.Set([4]float32{0})
 	return d
@@ -154,10 +143,10 @@ func (d *Dock) Start() error {
 	d.work = work
 	log.Printf("старт: масштаб %.3f, рабочая область %+v", d.scale, work)
 
-	for _, s := range d.slots {
-		d.requestIcon(s.item.Path)
+	for _, s := range d.items.slots {
+		d.icons.request(s.item.Path)
 	}
-	go d.iconWorker()
+	d.icons.start(d.onIconLoaded)
 
 	d.updateZone()
 	d.applyBoundsNow()
@@ -176,18 +165,22 @@ func (d *Dock) metrics() metrics {
 		zoom:      d.cfg.ZoomSize,
 		zoomWidth: d.cfg.ZoomWidth,
 		pad:       d.cfg.Padding,
-		n:         len(d.slots),
+		n:         len(d.items.slots),
 		workW:     float32(d.work.Width()) / d.scale,
 		workH:     float32(d.work.Height()) / d.scale,
 	}
 }
 
-// launch запускает приложение элемента idx так же, как двойной щелчок в проводнике.
+// launch запускает приложение элемента idx так же, как двойной щелчок в проводнике,
+// и запускает визуальный отклик — прыжок иконки.
 func (d *Dock) launch(idx int) {
-	if idx < 0 || idx >= len(d.slots) {
+	if idx < 0 || idx >= len(d.items.slots) {
 		return
 	}
-	d.launchPath(d.slots[idx].item.Path)
+	s := d.items.slots[idx]
+	d.launchPath(s.item.Path)
+	s.bounce = bounceDuration
+	d.ensureTicker()
 }
 
 func (d *Dock) launchPath(path string) {
@@ -205,16 +198,8 @@ func (d *Dock) menuItems() []fairy.MenuItem {
 	}
 }
 
-// onBarRightClick открывает меню панели.
-func (d *Dock) onBarRightClick(pe fairy.PointerEvent) {
-	if d.drag != nil {
-		return
-	}
-	d.popup(pe, d.menuItems())
-}
-
-// onIconRightClick открывает меню иконки (то же, что у панели).
-func (d *Dock) onIconRightClick(pe fairy.PointerEvent) {
+// onRightClick открывает контекстное меню панели или иконки.
+func (d *Dock) onRightClick(pe fairy.PointerEvent) {
 	if d.drag != nil {
 		return
 	}
@@ -223,7 +208,7 @@ func (d *Dock) onIconRightClick(pe fairy.PointerEvent) {
 
 // showAbout показывает окно «О программе».
 func (d *Dock) showAbout() {
-	text := fmt.Sprintf("%s %s\n\nЗамена RocketDock: панель с иконками у левого края экрана.\nGo + fairy (github.com/myparsleycat/fairy).\nНастройки: %s",
+	text := fmt.Sprintf("%s %s\n\nПанель с иконками у левого края экрана.\nGo + fairy (github.com/myparsleycat/fairy).\nНастройки: %s",
 		appName, appVersion, d.cfgPath)
 	d.pf.InfoBox(d.w.HWND(), appName+" "+appVersion, text)
 }
@@ -256,58 +241,40 @@ func (d *Dock) popup(pe fairy.PointerEvent, items []fairy.MenuItem) {
 	}
 }
 
-// addItem добавляет приложение в настройки и на док на позицию at.
-// Возвращает false, если файл не поддерживается или уже есть на доке.
+// addItem добавляет элемент в настройки и на док на позицию at.
+// Возвращает false, если путь пустой или уже есть на доке.
 func (d *Dock) addItem(path string, at int) bool {
-	it, ok := d.cfg.Add(path, at)
+	at, ok := d.items.add(path, at)
 	if !ok {
 		return false
 	}
-	d.insertSlot(at, it)
-	return true
-}
-
-// insertSlot вставляет элемент в рантайм-списки на позицию at и запускает
-// загрузку его иконки.
-func (d *Dock) insertSlot(at int, it config.Item) {
-	s := newSlot(it, d.cfg.IconSize)
-	s.icon = d.icons[iconKey(it.Path)]
-	d.slots = slices.Insert(d.slots, at, s)
 	if d.hoverIdx >= at {
 		d.hoverIdx++
 	}
-	d.requestIcon(it.Path)
+	return true
 }
 
 // removeSlot удаляет элемент с позиции i из настроек и рантайм-списков.
 func (d *Dock) removeSlot(i int) bool {
-	if i < 0 || i >= len(d.slots) {
+	if !d.items.remove(i) {
 		return false
 	}
-	key := iconKey(d.slots[i].item.Path)
-	d.cfg.RemoveAt(i)
-	d.slots = slices.Delete(d.slots, i, i+1)
 	switch {
 	case d.hoverIdx == i:
 		d.hoverIdx = -1
 	case d.hoverIdx > i:
 		d.hoverIdx--
 	}
-	d.evictIcon(key)
 	return true
 }
 
 // moveSlot переносит элемент с позиции from на позицию to в итоговом списке.
 // Возвращает новый индекс элемента.
 func (d *Dock) moveSlot(from, to int) int {
-	newIdx := d.cfg.Move(from, to)
-	if newIdx == from {
-		return from
+	newIdx := d.items.move(from, to)
+	if newIdx != from {
+		d.hoverIdx = -1
 	}
-	s := d.slots[from]
-	d.slots = slices.Delete(d.slots, from, from+1)
-	d.slots = slices.Insert(d.slots, newIdx, s)
-	d.hoverIdx = -1
 	return newIdx
 }
 
@@ -345,89 +312,18 @@ func (d *Dock) updateZone() {
 
 // --- Иконки ---------------------------------------------------------------
 
-// iconKey нормализует путь для использования как ключ кэша иконок.
-func iconKey(path string) string {
-	return strings.ToLower(filepath.Clean(path))
-}
-
-// requestIcon ставит путь в очередь на извлечение значка, если его ещё нет в
-// кэше и он не загружается. Вызывать на UI-потоке.
-func (d *Dock) requestIcon(path string) {
+// onIconLoaded вызывается на UI-потоке, когда воркер закончил извлечение
+// значка. Если значок извлечь не удалось (img == nil) или элемент уже удалён,
+// слот остаётся с заглушкой — квадратом с первой буквой названия.
+func (d *Dock) onIconLoaded(path string, img image.Image) {
 	key := iconKey(path)
-	if _, ok := d.icons[key]; ok {
-		return
-	}
-	if d.pending[key] {
-		return
-	}
-	d.pending[key] = true
-	d.iconMu.Lock()
-	d.iconQueue = append(d.iconQueue, path)
-	d.iconMu.Unlock()
-	select {
-	case d.iconWake <- struct{}{}:
-	default:
-	}
-}
-
-// nextIconRequest забирает следующий путь из очереди воркера.
-func (d *Dock) nextIconRequest() (string, bool) {
-	d.iconMu.Lock()
-	defer d.iconMu.Unlock()
-	if len(d.iconQueue) == 0 {
-		return "", false
-	}
-	path := d.iconQueue[0]
-	copy(d.iconQueue, d.iconQueue[1:])
-	d.iconQueue = d.iconQueue[:len(d.iconQueue)-1]
-	return path, true
-}
-
-// iconWorker последовательно извлекает значки в фоне, чтобы UI-поток дока
-// не ждал чтения файлов.
-func (d *Dock) iconWorker() {
-	for {
-		path, ok := d.nextIconRequest()
-		if !ok {
-			<-d.iconWake
-			continue
-		}
-		img, err := d.extractIcon(path)
-		if err != nil {
-			log.Printf("значок %q: %v", path, err)
-			img = nil
-		}
-		p, result := path, img
-		fairy.Go(func() { d.setIcon(p, result) })
-	}
-}
-
-// setIcon вызывается на UI-потоке, когда воркер закончил извлечение значка.
-// Если значок извлечь не удалось (img == nil), элемент остаётся с заглушкой —
-// квадратом с первой буквой названия.
-func (d *Dock) setIcon(path string, img image.Image) {
-	key := iconKey(path)
-	delete(d.pending, key)
-	if img == nil {
-		return
-	}
-	if _, ok := d.icons[key]; ok {
-		return
-	}
-	used := false
-	for _, s := range d.slots {
-		if iconKey(s.item.Path) == key {
-			used = true
-			break
-		}
-	}
-	if !used {
+	if img == nil || d.icons.has(key) || !d.items.usesIcon(key) {
 		d.trimIfIdle()
 		return
 	}
 	fi := fairy.NewImage(img)
-	d.icons[key] = fi
-	for _, s := range d.slots {
+	d.icons.put(key, fi)
+	for _, s := range d.items.slots {
 		if iconKey(s.item.Path) == key {
 			s.icon = fi
 		}
@@ -436,24 +332,10 @@ func (d *Dock) setIcon(path string, img image.Image) {
 	d.trimIfIdle()
 }
 
-// evictIcon удаляет значок из кэша, если на него больше не ссылается ни один
-// элемент дока.
-func (d *Dock) evictIcon(key string) {
-	if _, ok := d.icons[key]; !ok {
-		return
-	}
-	for _, s := range d.slots {
-		if iconKey(s.item.Path) == key {
-			return
-		}
-	}
-	delete(d.icons, key)
-}
-
 // trimIfIdle возвращает системе освободившиеся страницы, когда все значки уже
 // загружены.
 func (d *Dock) trimIfIdle() {
-	if len(d.pending) == 0 && len(d.icons) > 0 {
+	if d.icons.idle() {
 		d.pf.TrimWorkingSet()
 	}
 }

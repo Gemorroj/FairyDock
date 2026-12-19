@@ -24,19 +24,6 @@ func TestDisplayTitle(t *testing.T) {
 	}
 }
 
-func TestSupported(t *testing.T) {
-	for _, p := range []string{`a.exe`, `a.EXE`, `b.lnk`, `C:\x\b.Lnk`} {
-		if !Supported(p) {
-			t.Errorf("Supported(%q) = false, хотели true", p)
-		}
-	}
-	for _, p := range []string{`a.txt`, `C:\folder`, `a.url`, `a.exe.bak`, ``} {
-		if Supported(p) {
-			t.Errorf("Supported(%q) = true, хотели false", p)
-		}
-	}
-}
-
 func TestDefaultIsValid(t *testing.T) {
 	c := Default()
 	c.Normalize()
@@ -87,7 +74,7 @@ func TestLoadKeepsDefaultsForMissingFields(t *testing.T) {
 	}
 }
 
-func TestLoadNormalizesAndFilters(t *testing.T) {
+func TestLoadNormalizesAndDeduplicates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	data := `{
 		"iconSize": 1, "zoomSize": 5, "zoomWidth": 99, "zoomDurationMs": 1,
@@ -107,13 +94,14 @@ func TestLoadNormalizesAndFilters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.IconSize != 16 || c.ZoomSize != 16 || c.ZoomWidth != 6 || c.ZoomDurationMs != 30 || c.Padding != 32 || c.HideDelayMs != 0 {
+	if c.IconSize != 16 || c.ZoomSize != 16 || c.ZoomWidth != 2 || c.ZoomDurationMs != 30 || c.Padding != 32 || c.HideDelayMs != 0 {
 		t.Errorf("значения не приведены к допустимым: %+v", c)
 	}
-	if len(c.Items) != 2 {
-		t.Fatalf("Items = %+v, хотели 2 элемента", c.Items)
+	if len(c.Items) != 4 {
+		t.Fatalf("Items = %+v, хотели 4 элемента", c.Items)
 	}
-	if c.Items[0].Path != `C:\Apps\A.exe` || c.Items[1].Path != `C:\Apps\B.lnk` || c.Items[1].Title != "Бэ" {
+	if c.Items[0].Path != `C:\Apps\A.exe` || c.Items[1].Path != `C:\Folder` ||
+		c.Items[2].Path != `C:\notes.txt` || c.Items[3].Path != `C:\Apps\B.lnk` || c.Items[3].Title != "Бэ" {
 		t.Errorf("Items = %+v", c.Items)
 	}
 }
@@ -209,8 +197,14 @@ func TestItemOperations(t *testing.T) {
 	if _, ok := c.Add(`C:\A.EXE`, 0); ok {
 		t.Fatal("Add принял дубликат без учёта регистра")
 	}
-	if _, ok := c.Add(`C:\folder`, 0); ok {
-		t.Fatal("Add принял папку")
+	if _, ok := c.Add(`   `, 0); ok {
+		t.Fatal("Add принял пустой путь")
+	}
+	if _, ok := c.Add(`C:\folder`, 0); !ok {
+		t.Fatal("Add не принял папку")
+	}
+	if !c.RemoveAt(0) {
+		t.Fatal("RemoveAt(0) = false")
 	}
 	c.Add(`C:\B.lnk`, 1)
 	c.Add(`C:\C.exe`, 99) // позиция прижимается к концу

@@ -10,7 +10,7 @@ const (
 	labelGap      = 10       // расстояние от панели до подписи
 	labelHeight   = 26       // высота плашки подписи
 	labelFont     = 13       // размер шрифта подписи
-	labelFontName = "Tahoma" // шрифт подписи, как в RocketDock
+	labelFontName = "Tahoma" // шрифт подписи
 	labelPadX     = 10       // горизонтальный отступ текста в подписи
 	labelMaxW     = 280      // максимальная ширина подписи
 	labelRight    = 4        // запас окна справа от подписи
@@ -18,12 +18,32 @@ const (
 	barRadius     = 16       // радиус скругления панели
 	hoverMargin   = 6        // допуск «курсор всё ещё на доке», логические px
 	removeMargin  = 28       // на сколько нужно утащить иконку от панели, чтобы удалить
+
+	bounceDuration  = 1.0  // длительность прыжка иконки после клика, секунды
+	bounceAmplitude = 22.0 // на сколько логических px иконка отпрыгивает от панели
 )
+
+// bounceOffset возвращает горизонтальное смещение иконки при прыжке после
+// клика: два плавных затухающих отскока вправо от панели.
+func bounceOffset(remaining float32) float32 {
+	if remaining <= 0 {
+		return 0
+	}
+	t := 1 - remaining/bounceDuration
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	s := float32(math.Sin(math.Pi * 2 * float64(t)))
+	return bounceAmplitude * (1 - 0.45*t) * s * s
+}
 
 // metrics — параметры раскладки в логических пикселях.
 type metrics struct {
 	base, zoom float32 // размер иконки в покое и под курсором
-	zoomWidth  float32 // ширина зоны увеличения в шагах иконок
+	zoomWidth  float32 // радиус зоны увеличения в шагах иконок
 	pad        float32 // отступ иконок от краёв панели
 	n          int     // число элементов
 	workW      float32 // размеры рабочей области
@@ -38,13 +58,24 @@ func restLayout(m metrics) (top, bottom float32) {
 	return top, top + h
 }
 
-// zoomTargets заполняет dst целевыми размерами иконок, когда курсор находится
+// verticalOverflowMargin — постоянный запас окна сверху и снизу подложки под
+// её рост при увеличении иконок. Сама подложка меняет высоту вместе с
+// иконками, но окно по вертикали остаётся неподвижным.
+func verticalOverflowMargin(m metrics) float32 {
+	if m.n == 0 {
+		return 0
+	}
+	return m.zoom - m.base + 2*m.pad
+}
+
+// zoomTarget возвращает целевой размер иконки index, когда курсор находится
 // на высоте cursorY (логические координаты рабочей области). Увеличение
 // плавно спадает от иконки под курсором к соседним (косинусное окно) и
-// затухает на расстоянии (zoomWidth + 0.5) шагов иконки: при zoomWidth = 2
-// заметно увеличиваются иконка под курсором и две соседние с каждой стороны.
+// затухает на расстоянии zoomWidth шагов иконки. При zoomWidth = 2 радиус
+// равен двум шагам: под курсором увеличиваются три иконки (текущая и соседи),
+// а между иконками — максимум четыре.
 func zoomTarget(m metrics, restTop, cursorY float32, index int) float32 {
-	radius := (m.zoomWidth + 0.5) * m.base
+	radius := m.zoomWidth * m.base
 	center := restTop + m.pad + (float32(index)+0.5)*m.base
 	d := float32(math.Abs(float64(cursorY - center)))
 	if d >= radius {
@@ -62,21 +93,23 @@ func zoomTargets(m metrics, restTop, cursorY float32, dst []float32) {
 
 // flowResult — результат раскладки иконок по их текущим размерам.
 type flowResult struct {
-	barTop  float32   // верх панели в координатах рабочей области
-	barW    float32   // ширина панели (растёт вместе с иконками)
-	barH    float32   // высота панели
-	relTops []float32 // верх каждой иконки относительно верха панели
+	barTop  float32   // верх подложки в координатах рабочей области
+	barW    float32   // ширина, нужная под самую большую иконку с отступами
+	barH    float32   // высота подложки (сумма размеров иконок и отступы)
+	relTops []float32 // верх каждой иконки относительно верха подложки
 }
 
-// flowLayout раскладывает иконки по текущим размерам sizes так, чтобы точка
-// панели под курсором (cursorY) оставалась на месте: иконка растёт и
-// раздвигает соседей вверх и вниз, как в RocketDock. Если курсор выше или
-// ниже панели, панель растёт/сжимается от ближнего края. Если все размеры
-// равны base, результат совпадает с раскладкой в покое.
-func flowLayout(m metrics, restTop float32, sizes []float32, cursorY float32) flowResult {
+// flowLayout раскладывает иконки по текущим размерам sizes внутри панели.
+// Стек иконок центрируется относительно центра панели в покое: при росте
+// иконок подложка симметрично увеличивается, а не «прыгает» вслед за
+// курсором. Если все размеры равны base, результат совпадает с раскладкой в
+// покое.
+func flowLayout(m metrics, restTop float32, sizes []float32) flowResult {
+	restH := float32(max(m.n, 1))*m.base + 2*m.pad
+	center := restTop + restH/2
 	if len(sizes) == 0 {
 		side := m.base + 2*m.pad
-		return flowResult{barTop: restTop, barW: side, barH: side}
+		return flowResult{barTop: center - side/2, barW: side, barH: side}
 	}
 	sum, maxS := float32(0), m.base
 	for _, s := range sizes {
@@ -88,30 +121,7 @@ func flowLayout(m metrics, restTop float32, sizes []float32, cursorY float32) fl
 		barH:    sum + 2*m.pad,
 		relTops: make([]float32, len(sizes)),
 	}
-
-	// Непрерывный номер позиции под курсором: u = 0 — верх первой иконки,
-	// u = n — низ последней; целая часть — номер иконки, дробная — доля внутри неё.
-	u := (cursorY - (restTop + m.pad)) / m.base
-	k := int(math.Floor(float64(u)))
-	f := u - float32(k)
-	if k < 0 {
-		k, f = 0, 0
-	}
-	if k > m.n-1 {
-		k, f = m.n-1, 1
-	}
-	// f может выйти за [0, 1] из-за округления float32 — прижимаем.
-	f = min(max(f, 0), 1)
-
-	// Где точка под курсором была в покое и где она окажется в новой раскладке.
-	prefix := float32(0)
-	for i := 0; i < k; i++ {
-		prefix += sizes[i]
-	}
-	restPoint := restTop + m.pad + (float32(k)+f)*m.base
-	newPoint := m.pad + prefix + f*sizes[k]
-	res.barTop = restPoint - newPoint
-
+	res.barTop = center - res.barH/2
 	pos := float32(0)
 	for i, s := range sizes {
 		res.relTops[i] = m.pad + pos

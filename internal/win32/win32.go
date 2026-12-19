@@ -18,17 +18,18 @@ var (
 	user32   = windows.NewLazySystemDLL("user32.dll")
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 
-	procSetLastError             = kernel32.NewProc("SetLastError")
-	procSetProcessWorkingSetSize = kernel32.NewProc("SetProcessWorkingSetSize")
-	procGetCursorPos             = user32.NewProc("GetCursorPos")
-	procGetWindowLongPtr         = user32.NewProc("GetWindowLongPtrW")
-	procSetWindowLongPtr         = user32.NewProc("SetWindowLongPtrW")
-	procSetWindowPos             = user32.NewProc("SetWindowPos")
-	procSystemParametersInfo     = user32.NewProc("SystemParametersInfoW")
-	procShowWindow               = user32.NewProc("ShowWindow")
-	procMessageBox               = user32.NewProc("MessageBoxW")
-	procGetForegroundWindow      = user32.NewProc("GetForegroundWindow")
-	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
+	procSetLastError        = kernel32.NewProc("SetLastError")
+	procEmptyWorkingSet     = kernel32.NewProc("K32EmptyWorkingSet")
+	procGetCursorPos        = user32.NewProc("GetCursorPos")
+	procGetWindowLongPtr    = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtr    = user32.NewProc("SetWindowLongPtrW")
+	procSetWindowPos        = user32.NewProc("SetWindowPos")
+	procMonitorFromPoint    = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
+	procShowWindow          = user32.NewProc("ShowWindow")
+	procMessageBox          = user32.NewProc("MessageBoxW")
+	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
 )
 
 // Индексы GetWindowLongPtrW: отрицательные константы как uintptr.
@@ -59,8 +60,15 @@ const (
 	// hwndTopmost — псевдоним HWND_TOPMOST (-1).
 	hwndTopmost = ^uintptr(0)
 
-	spiGetWorkArea = 0x0030
+	monitorDefaultToPrimary = 1
 )
+
+type monitorInfo struct {
+	cbSize    uint32
+	rcMonitor windows.Rect
+	rcWork    windows.Rect
+	dwFlags   uint32
+}
 
 // Rect — прямоугольник в физических пикселях экрана.
 type Rect struct {
@@ -76,12 +84,22 @@ func (r Rect) Height() int { return r.Bottom - r.Top }
 // WorkArea возвращает рабочую область первичного монитора — экран без панели
 // задач и других закреплённых панелей — в физических пикселях.
 func WorkArea() (Rect, error) {
-	var r windows.Rect
-	ok, _, err := procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&r)), 0)
-	if ok == 0 {
-		return Rect{}, fmt.Errorf("win32: SystemParametersInfo(SPI_GETWORKAREA): %w", err)
+	// Точка (0, 0) виртуального экрана всегда принадлежит первичному монитору.
+	hmon, _, err := procMonitorFromPoint.Call(0, monitorDefaultToPrimary)
+	if hmon == 0 {
+		return Rect{}, fmt.Errorf("win32: MonitorFromPoint: %w", err)
 	}
-	return Rect{Left: int(r.Left), Top: int(r.Top), Right: int(r.Right), Bottom: int(r.Bottom)}, nil
+	var mi monitorInfo
+	mi.cbSize = uint32(unsafe.Sizeof(mi))
+	if ok, _, err := procGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi))); ok == 0 {
+		return Rect{}, fmt.Errorf("win32: GetMonitorInfoW: %w", err)
+	}
+	return Rect{
+		Left:   int(mi.rcWork.Left),
+		Top:    int(mi.rcWork.Top),
+		Right:  int(mi.rcWork.Right),
+		Bottom: int(mi.rcWork.Bottom),
+	}, nil
 }
 
 // CursorPos возвращает позицию курсора в физических пикселях экрана.
@@ -180,13 +198,12 @@ func ShellOpen(path string) error {
 	return nil
 }
 
-// TrimWorkingSet просит Windows выгрузить рабочие страницы процесса из
-// физической памяти (при следующем обращении они вернутся). Для дока, который
-// почти всё время спрятан, это снижает потребление RAM в простое.
+// TrimWorkingSet выгружает рабочие страницы текущего процесса из физической
+// памяти (при следующем обращении они вернутся). Для дока, который почти всё
+// время спрятан, это снижает потребление RAM в простое.
 func TrimWorkingSet() {
-	// -1 — псевдохендл текущего процесса; размеры -1, -1 означают «выгрузить
-	// рабочий набор целиком».
-	procSetProcessWorkingSetSize.Call(^uintptr(0), ^uintptr(0), ^uintptr(0))
+	// -1 — псевдохендл текущего процесса.
+	procEmptyWorkingSet.Call(^uintptr(0))
 }
 
 // ForegroundWindow возвращает окно на переднем плане (0, если его нет).

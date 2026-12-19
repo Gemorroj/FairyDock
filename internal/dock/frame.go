@@ -110,8 +110,8 @@ func (d *Dock) idle() bool {
 	if d.drag != nil || d.slideTarget == 0 || !d.slideSettled() {
 		return false
 	}
-	for _, s := range d.slots {
-		if s.size.Moving() {
+	for _, s := range d.items.slots {
+		if s.size.Moving() || s.bounce > 0 {
 			return false
 		}
 	}
@@ -144,6 +144,9 @@ func (d *Dock) frameTick(dt float32) bool {
 		if d.stepSizes(dt) {
 			viewChanged = true
 		}
+	}
+	if d.stepBounce(dt) {
+		viewChanged = true
 	}
 	d.stepSlide(dt)
 	if d.stepAutoHide(dt) {
@@ -195,11 +198,11 @@ func (d *Dock) stepHover() bool {
 	d.hoverIdx = hover
 
 	if zoom {
-		for i, s := range d.slots {
+		for i, s := range d.items.slots {
 			s.target = zoomTarget(m, restTop, d.cursorY, i)
 		}
 	} else {
-		for _, s := range d.slots {
+		for _, s := range d.items.slots {
 			s.target = m.base
 		}
 	}
@@ -211,11 +214,24 @@ func (d *Dock) stepHover() bool {
 func (d *Dock) stepSizes(dt float32) bool {
 	spec := motion.Spring(float32(d.cfg.ZoomDurationMs)/1000, zoomBounce)
 	changed := false
-	for _, s := range d.slots {
+	for _, s := range d.items.slots {
 		t := s.target
 		before := s.size.Current()[0]
 		after := s.size.Step([4]float32{t, t, t, t}, spec, dt)[0]
 		if math.Abs(float64(after-before)) > 0.005 {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// stepBounce продвигает прыжки иконок после клика.
+// Возвращает true, если хотя бы один прыжок ещё активен.
+func (d *Dock) stepBounce(dt float32) bool {
+	changed := false
+	for _, s := range d.items.slots {
+		if s.bounce > 0 {
+			s.bounce = max(0, s.bounce-dt)
 			changed = true
 		}
 	}
@@ -263,7 +279,7 @@ func (d *Dock) beginHide() {
 	d.hideTimer = 0
 	d.hoverIdx = -1
 	base := d.cfg.IconSize
-	for _, s := range d.slots {
+	for _, s := range d.items.slots {
 		s.target = base
 	}
 	d.slide.Step([4]float32{0}, slideMotion, 0) // стартуем движение из текущей точки
@@ -281,9 +297,10 @@ func (d *Dock) finishHide() {
 	d.shown.Store(false)
 	d.hoverIdx = -1
 	base := d.cfg.IconSize
-	for _, s := range d.slots {
+	for _, s := range d.items.slots {
 		s.target = base
 		s.size.Set([4]float32{base})
+		s.bounce = 0
 	}
 	d.slide.Set([4]float32{0})
 	d.activatePending.Store(false)
@@ -298,12 +315,22 @@ func (d *Dock) appliedOrigin() (ox, oy float32) {
 	return float32(d.winX-d.work.Left) / d.scale, float32(d.winY-d.work.Top) / d.scale
 }
 
-// insideBar сообщает, находится ли курсор над панелью (с небольшим допуском).
+// insideBar сообщает, находится ли курсор над подложкой панели или над одной
+// из иконок (в том числе увеличенной и выступающей за подложку).
 func (d *Dock) insideBar(lay layout) bool {
 	ox, oy := d.appliedOrigin()
 	lx, ly := d.cursorX-ox, d.cursorY-oy
-	return lx >= lay.barX-hoverMargin && lx <= lay.barX+lay.barW+hoverMargin &&
-		ly >= lay.barY-hoverMargin && ly <= lay.barY+lay.barH+hoverMargin
+	if lx >= lay.barX-hoverMargin && lx <= lay.barX+lay.barW+hoverMargin &&
+		ly >= lay.barY-hoverMargin && ly <= lay.barY+lay.barH+hoverMargin {
+		return true
+	}
+	for _, ic := range lay.icons {
+		if lx >= ic.x-hoverMargin && lx <= ic.x+ic.w+hoverMargin &&
+			ly >= ic.y-hoverMargin && ly <= ic.y+ic.h+hoverMargin {
+			return true
+		}
+	}
+	return false
 }
 
 // iconAt возвращает индекс элемента под точкой (lx, ly) окна или -1.
@@ -326,7 +353,7 @@ func (d *Dock) desiredBounds() bounds {
 	lay := d.layout()
 	slide := min(max(d.slide.Current()[0], 0), 1)
 	originX := -(lay.winW + hideGap) * (1 - slide)
-	originY := lay.barTopWork
+	originY := lay.winTopWork
 	lx := math.Round(float64(originX) * float64(d.scale))
 	ly := math.Round(float64(originY) * float64(d.scale))
 	lw := math.Round(float64(lay.winW) * float64(d.scale))

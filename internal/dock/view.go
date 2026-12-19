@@ -31,13 +31,18 @@ type layout struct {
 	label                  *placedLabel
 	dropLine               *placedBox // линия вставки при перетаскивании файлов
 
-	barTopWork float32 // верх панели в координатах рабочей области (обычный режим)
+	winTopWork float32 // верх окна в координатах рабочей области (обычный режим)
 	winW, winH float32 // нужный размер клиентской области окна, логические px
 	dragging   bool
 }
 
 // layout вычисляет текущую раскладку дока: панель, иконки, подпись и
 // служебные элементы перетаскивания.
+//
+// Ширина подложки фиксированная, высота растёт и сжимается вместе с
+// иконками симметрично относительно центра. Окно по вертикали неподвижно
+// (запас verticalOverflowMargin), а по ширине прозрачно расширяется вправо
+// под вылезающие иконки и подпись.
 func (d *Dock) layout() layout {
 	m := d.metrics()
 	restTop, restBottom := restLayout(m)
@@ -46,31 +51,49 @@ func (d *Dock) layout() layout {
 	}
 
 	base := m.base
-	sizes := make([]float32, len(d.slots))
-	for i, s := range d.slots {
+	sizes := make([]float32, len(d.items.slots))
+	for i, s := range d.items.slots {
 		sizes[i] = clampSize(s.size.Current()[0], base, m.zoom)
 	}
-	fl := flowLayout(m, restTop, sizes, d.cursorY)
+	fl := flowLayout(m, restTop, sizes)
+
+	// Ширина подложки фиксированная, высота меняется синхронно с иконками
+	// (fl.barH). Подложка растёт симметрично относительно своего центра,
+	// поэтому при движении курсора по средним иконкам её центр и высота
+	// остаются ровными без вертикального дрожания. Окно по вертикали
+	// неподвижно, по ширине расширяется вправо под иконки и подпись.
+	panelW := m.base + 2*m.pad
+	panelH := float32(max(len(sizes), 1))*m.base + 2*m.pad
+	margin := verticalOverflowMargin(m)
 	lay := layout{
 		barX:       0,
-		barY:       0,
-		barW:       fl.barW,
+		barY:       margin - (fl.barH-panelH)/2,
+		barW:       panelW,
 		barH:       fl.barH,
-		barTopWork: fl.barTop,
-		winW:       fl.barW,
-		winH:       fl.barH,
+		winTopWork: restTop - margin,
+		winW:       max(fl.barW, panelW),
+		winH:       panelH + 2*margin,
 	}
 	lay.icons = make([]placedIcon, len(sizes))
 	for i, sz := range sizes {
-		lay.icons[i] = placedIcon{slot: i, x: m.pad, y: fl.relTops[i], w: sz, h: sz}
+		lay.icons[i] = placedIcon{
+			slot: i,
+			x:    m.pad + bounceOffset(d.items.slots[i].bounce),
+			y:    margin + fl.barTop + fl.relTops[i] - restTop,
+			w:    sz,
+			h:    sz,
+		}
+		if r := lay.icons[i].x + lay.icons[i].w + m.pad; r > lay.winW {
+			lay.winW = r
+		}
 	}
 
-	if d.hoverIdx >= 0 && d.hoverIdx < len(d.slots) {
-		title := d.slots[d.hoverIdx].item.DisplayTitle()
+	if d.hoverIdx >= 0 && d.hoverIdx < len(d.items.slots) {
+		title := d.items.slots[d.hoverIdx].item.DisplayTitle()
 		lw := labelWidth(title)
 		ic := lay.icons[d.hoverIdx]
-		lx := fl.barW + labelGap
-		ly := min(max(ic.y+ic.h/2-labelHeight/2, 2), max(fl.barH-labelHeight-2, 2))
+		lx := max(panelW, ic.x+ic.w) + labelGap
+		ly := min(max(ic.y+ic.h/2-labelHeight/2, 2), max(lay.winH-labelHeight-2, 2))
 		lay.label = &placedLabel{text: title, x: lx, y: ly, w: lw, h: labelHeight}
 		lay.winW = max(lay.winW, lx+lw+labelRight)
 	}
@@ -78,11 +101,11 @@ func (d *Dock) layout() layout {
 	// При перетаскивании файлов из проводника показываем, между какими
 	// иконками они окажутся.
 	if d.fileDrag && d.insideBar(lay) {
-		topIdx := dropIndex(d.cursorY, restTop+m.pad, base, len(d.slots))
+		topIdx := dropIndex(d.cursorY, restTop+m.pad, base, len(d.items.slots))
 		var y float32
 		switch n := len(lay.icons); {
 		case n == 0:
-			y = m.pad
+			y = lay.barY + m.pad
 		case topIdx <= 0:
 			y = lay.icons[0].y
 		case topIdx >= n:
@@ -90,7 +113,7 @@ func (d *Dock) layout() layout {
 		default:
 			y = (lay.icons[topIdx-1].y + lay.icons[topIdx-1].h + lay.icons[topIdx].y) / 2
 		}
-		lay.dropLine = &placedBox{x: 4, y: y - 1.5, w: fl.barW - 8, h: 3}
+		lay.dropLine = &placedBox{x: 4, y: y - 1.5, w: lay.barW - 8, h: 3}
 	}
 	return lay
 }
@@ -102,13 +125,10 @@ func (d *Dock) layout() layout {
 // удаления.
 func (d *Dock) dragLayout(m metrics, restTop, restBottom float32) layout {
 	dr := d.drag
-	n := len(d.slots)
-	slotsCount := n
-	if dr.overRemove {
-		slotsCount = n - 1
-	}
+	n := len(d.items.slots)
 	barW := m.base + 2*m.pad
-	barH := float32(max(slotsCount, 1))*m.base + 2*m.pad
+	// Подложка не меняет высоту, пока иконку тащат (даже над зоной удаления).
+	barH := float32(max(n, 1))*m.base + 2*m.pad
 	barTop := (restTop+restBottom)/2 - barH/2
 
 	lay := layout{
@@ -116,22 +136,28 @@ func (d *Dock) dragLayout(m metrics, restTop, restBottom float32) layout {
 		barY:       barTop,
 		barW:       barW,
 		barH:       barH,
-		barTopWork: barTop,
+		winTopWork: 0,
 		winW:       m.workW,
 		winH:       m.workH,
 		dragging:   true,
 		icons:      make([]placedIcon, n),
 	}
 
-	for j := range d.slots {
+	floatingSize := dr.size
+	if floatingSize < m.base {
+		floatingSize = m.base
+	}
+	centerX := dr.x - dr.offX
+	centerY := dr.y - dr.offY
+	for j := range d.items.slots {
 		if j == dr.idx {
 			lay.icons[j] = placedIcon{
 				slot:     j,
 				floating: true,
-				x:        dr.x - dr.offX - m.base/2,
-				y:        dr.y - dr.offY - m.base/2,
-				w:        m.base,
-				h:        m.base,
+				x:        centerX - floatingSize/2,
+				y:        centerY - floatingSize/2,
+				w:        floatingSize,
+				h:        floatingSize,
 			}
 			continue
 		}
@@ -151,13 +177,26 @@ func (d *Dock) dragLayout(m metrics, restTop, restBottom float32) layout {
 			h:    m.base,
 		}
 	}
-	if !dr.overRemove && slotsCount > 0 {
+	if !dr.overRemove && n > 0 {
 		lay.placeholder = &placedBox{
 			x: m.pad,
 			y: barTop + m.pad + float32(dr.target)*m.base,
 			w: m.base,
 			h: m.base,
 		}
+	}
+
+	// Подпись перетаскиваемой иконки следует за ней.
+	if dr.idx >= 0 && dr.idx < n {
+		title := d.items.slots[dr.idx].item.DisplayTitle()
+		lw := labelWidth(title)
+		lx := centerX + floatingSize/2 + labelGap
+		ly := centerY - labelHeight/2
+		if lx+lw+labelRight > m.workW {
+			lx = max(2, m.workW-lw-labelRight)
+		}
+		ly = min(max(ly, 2), max(m.workH-labelHeight-2, 2))
+		lay.label = &placedLabel{text: title, x: lx, y: ly, w: lw, h: labelHeight}
 	}
 	return lay
 }
@@ -185,7 +224,7 @@ func (d *Dock) View(cx *fairy.Cx) *fairy.El {
 		DropBorder(fairy.RGBA(120, 180, 255, 0.95)).
 		AcceptFiles(acceptDroppedFiles).
 		OnFileDrop(d.onFileDrop).
-		OnRightClick(d.onBarRightClick)
+		OnRightClick(d.onRightClick)
 	if lay.dragging && d.drag != nil && d.drag.overRemove {
 		// Курсор в зоне удаления — подсвечиваем панель красной рамкой.
 		bar.Border(1, fairy.RGBA(235, 90, 90, 0.9))
@@ -245,23 +284,23 @@ func (d *Dock) View(cx *fairy.Cx) *fairy.El {
 // iconElement строит элемент одной иконки дока.
 func (d *Dock) iconElement(ic placedIcon) *fairy.El {
 	idx := ic.slot
-	s := d.slots[idx]
+	s := d.items.slots[idx]
 	box := fairy.Box(d.iconContent(s, ic.w)).
 		Key("icon:"+iconKey(s.item.Path)).
 		Left(ic.x).Top(ic.y).Size(ic.w, ic.h).
 		PressScale(0.95).
 		OnClick(func() { d.launch(idx) }).
 		OnDrag(func(ev fairy.DragEvent) bool { return d.onIconDrag(idx, ev) }).
-		OnRightClick(d.onIconRightClick).
+		OnRightClick(d.onRightClick).
 		// Иконки перекрывают панель, поэтому drop нужен и на них.
 		OnFileDrop(d.onFileDrop).
 		AcceptFiles(acceptDroppedFiles).
 		DropBorder(fairy.RGBA(120, 180, 255, 0.95))
 	if ic.floating {
-		// Перетаскиваемая иконка чуть прозрачна, а в зоне удаления — сильно.
+		// Перетаскиваемая иконка чуть прозрачна, а в зоне удаления — сильнее.
 		opacity := float32(0.9)
 		if d.drag != nil && d.drag.overRemove {
-			opacity = 0.35
+			opacity = 0.45
 		}
 		box.Opacity(opacity)
 	}

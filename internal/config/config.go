@@ -21,9 +21,9 @@ const (
 	Version = 1
 )
 
-// Item — закреплённое на доке приложение: исполняемый файл или ярлык.
+// Item — закреплённый на доке файл, ярлык или папка.
 type Item struct {
-	// Path — путь к файлу .exe или .lnk.
+	// Path — путь к файлу или папке.
 	Path string `json:"path"`
 	// Title — подпись на доке. Пустое значение означает «имя файла без расширения».
 	Title string `json:"title,omitempty"`
@@ -38,17 +38,6 @@ func (i Item) DisplayTitle() string {
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-// Supported сообщает, можно ли закрепить файл на доке. Поддерживаются только
-// исполняемые файлы (.exe) и ярлыки (.lnk); папки и остальные файлы — нет.
-func Supported(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".exe", ".lnk":
-		return true
-	default:
-		return false
-	}
-}
-
 // Config — все настройки дока.
 type Config struct {
 	// Version — версия формата; сейчас всегда Version.
@@ -57,8 +46,8 @@ type Config struct {
 	IconSize float32 `json:"iconSize"`
 	// ZoomSize — максимальный размер иконки под курсором в логических пикселях.
 	ZoomSize float32 `json:"zoomSize"`
-	// ZoomWidth — ширина зоны увеличения в шагах иконок: 2 означает, что
-	// увеличиваются иконка под курсором и две соседние с каждой стороны.
+	// ZoomWidth — радиус зоны увеличения в шагах иконок (0.5–2). При 2 под
+	// курсором увеличиваются три иконки, между иконками — максимум четыре.
 	ZoomWidth float32 `json:"zoomWidth"`
 	// ZoomDurationMs — длительность анимации увеличения в миллисекундах.
 	ZoomDurationMs int `json:"zoomDurationMs"`
@@ -71,8 +60,8 @@ type Config struct {
 	Items []Item `json:"items"`
 }
 
-// Default возвращает настройки по умолчанию. Они повторяют поведение
-// RocketDock с настройками автора проекта: иконки 48–112 px, зона увеличения 2.
+// Default возвращает настройки по умолчанию: иконки 48–112 px, зона
+// увеличения 2.
 func Default() *Config {
 	return &Config{
 		Version:        Version,
@@ -92,7 +81,7 @@ func (c *Config) Normalize() {
 	c.Version = Version
 	c.IconSize = clamp(c.IconSize, 16, 128)
 	c.ZoomSize = clamp(c.ZoomSize, c.IconSize, 256)
-	c.ZoomWidth = clamp(c.ZoomWidth, 0.5, 6)
+	c.ZoomWidth = clamp(c.ZoomWidth, 0.5, 2)
 	c.ZoomDurationMs = clampInt(c.ZoomDurationMs, 30, 2000)
 	c.Padding = clamp(c.Padding, 0, 32)
 	c.HideDelayMs = clampInt(c.HideDelayMs, 0, 5000)
@@ -101,7 +90,7 @@ func (c *Config) Normalize() {
 	for _, it := range c.Items {
 		it.Path = filepath.Clean(strings.TrimSpace(it.Path))
 		it.Title = strings.TrimSpace(it.Title)
-		if it.Path == "" || it.Path == "." || !Supported(it.Path) {
+		if it.Path == "" || it.Path == "." {
 			continue
 		}
 		dup := slices.ContainsFunc(items, func(x Item) bool {
@@ -188,11 +177,11 @@ func (c *Config) IndexOf(path string) int {
 
 // Add вставляет элемент с путём path на позицию at (0 — в начало,
 // len(Items) — в конец); позиция вне диапазона прижимается к ближайшему краю.
-// Возвращает добавленный элемент и true. Если путь не поддерживается или уже
-// есть на доке — false.
+// Возвращает добавленный элемент и true. Если путь пустой или уже есть на
+// доке — false.
 func (c *Config) Add(path string, at int) (Item, bool) {
 	clean := filepath.Clean(strings.TrimSpace(path))
-	if clean == "" || clean == "." || !Supported(clean) || c.IndexOf(clean) >= 0 {
+	if clean == "" || clean == "." || c.IndexOf(clean) >= 0 {
 		return Item{}, false
 	}
 	it := Item{Path: clean}

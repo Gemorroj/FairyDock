@@ -43,14 +43,15 @@ func TestZoomTargets(t *testing.T) {
 	zoomTargets(m, restTop, cursorY, dst)
 
 	approx(t, "под курсором", dst[6], 112)
-	// Симметрия и плавный спад: соседи вплотную и через один.
+	// Увеличиваются только три иконки: текущая и соседи вплотную.
 	approx(t, "сосед сверху", dst[5], dst[7])
-	approx(t, "через один сверху", dst[4], dst[8])
-	if dst[6] <= dst[5] || dst[5] <= dst[4] || dst[4] <= 48 {
-		t.Errorf("увеличение должно спадать плавно: %v", dst[4:9])
+	if dst[6] <= dst[5] || dst[5] <= m.base {
+		t.Errorf("увеличение должно спадать от иконки под курсором: %v", dst[4:9])
 	}
-	// Зона увеличения — 2 соседние иконки с каждой стороны; следующие за ними
-	// остаются базового размера.
+	if dst[4] != 48 || dst[8] != 48 {
+		t.Errorf("иконки через одну не должны увеличиваться: %v", dst[3:10])
+	}
+	// Далёкие иконки остаются базового размера.
 	if dst[3] != 48 || dst[2] != 48 || dst[0] != 48 {
 		t.Errorf("далёкие иконки не должны увеличиваться: %v", dst[:7])
 	}
@@ -75,16 +76,51 @@ func TestZoomTargetsBoundary(t *testing.T) {
 	dst := make([]float32, 5)
 	// Курсор на нижней границе радиуса от центра иконки: увеличения уже нет.
 	center := restTop + m.pad + 2.5*m.base
-	radius := (m.zoomWidth + 0.5) * m.base
+	radius := m.zoomWidth * m.base
 	zoomTargets(m, restTop, center+radius, dst)
 	approx(t, "на границе радиуса", dst[2], 48)
+}
+
+func TestZoomAffectedCount(t *testing.T) {
+	m := testMetrics(9)
+	restTop, _ := restLayout(m)
+	dst := make([]float32, 9)
+	center := func(i int) float32 {
+		return restTop + m.pad + (float32(i)+0.5)*m.base
+	}
+	affected := func(cursorY float32) int {
+		zoomTargets(m, restTop, cursorY, dst)
+		n := 0
+		for _, s := range dst {
+			if s > m.base+0.01 {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Курсор ровно на центре иконки — увеличиваются три иконки.
+	if got := affected(center(4)); got != 3 {
+		t.Errorf("под курсором увеличено %d иконок, хотели 3", got)
+	}
+	// Курсор между иконками — четыре.
+	if got := affected(center(4) + m.base/2); got != 4 {
+		t.Errorf("между иконками увеличено %d иконок, хотели 4", got)
+	}
+	// В любой точке не больше четырёх.
+	for i := -10; i <= 10; i++ {
+		y := center(4) + float32(i)*m.base/20
+		if got := affected(y); got > 4 {
+			t.Fatalf("в точке offset=%d/20 увеличено %d иконок (>4)", i, got)
+		}
+	}
 }
 
 func TestFlowLayoutAtRest(t *testing.T) {
 	m := testMetrics(4)
 	restTop, _ := restLayout(m)
 	sizes := []float32{48, 48, 48, 48}
-	fl := flowLayout(m, restTop, sizes, restTop+100)
+	fl := flowLayout(m, restTop, sizes)
 
 	approx(t, "barTop", fl.barTop, restTop)
 	approx(t, "barW", fl.barW, 64)
@@ -94,62 +130,31 @@ func TestFlowLayoutAtRest(t *testing.T) {
 	}
 }
 
-func TestFlowLayoutAnchorsPointUnderCursor(t *testing.T) {
+func TestFlowLayoutGrowsSymmetrically(t *testing.T) {
 	m := testMetrics(5)
-	restTop, _ := restLayout(m)
+	restTop, restBottom := restLayout(m)
+	restCenter := (restTop + restBottom) / 2
 	sizes := []float32{48, 60, 112, 60, 48}
-	// Курсор в центре третьей иконки.
-	cursorY := restTop + m.pad + 2.5*m.base
-	fl := flowLayout(m, restTop, sizes, cursorY)
+	fl := flowLayout(m, restTop, sizes)
 
-	// Точка под курсором должна остаться на месте: центр третьей иконки.
-	center := fl.barTop + fl.relTops[2] + sizes[2]/2
-	approx(t, "центр под курсором", center, cursorY)
-	// Высота панели равна сумме иконок и отступов.
+	// Высота панели равна сумме иконок и отступов, ширина окна — по самой
+	// большой иконке, а центр панели остаётся на месте.
 	approx(t, "barH", fl.barH, 48+60+112+60+48+16)
-	// Ширина панели — по самой большой иконке.
 	approx(t, "barW", fl.barW, 112+16)
-	// Иконки идут вплотную друг к другу.
+	approx(t, "центр панели", fl.barTop+fl.barH/2, restCenter)
+	// Иконки идут вплотную друг к другу внутри панели.
+	approx(t, "верх первой", fl.relTops[0], m.pad)
+	approx(t, "низ последней", fl.relTops[len(sizes)-1]+sizes[len(sizes)-1], fl.barH-m.pad)
 	for i := 1; i < len(sizes); i++ {
 		prevBottom := fl.relTops[i-1] + sizes[i-1]
 		approx(t, "стык иконок", fl.relTops[i], prevBottom)
 	}
-	// Первая иконка выше верха панели в покое: панель выросла вверх и вниз.
-	if fl.barTop >= restTop+0.01 {
-		t.Errorf("панель должна вырасти вверх: barTop %.2f, restTop %.2f", fl.barTop, restTop)
-	}
-}
-
-func TestFlowLayoutEdgeAnchors(t *testing.T) {
-	m := testMetrics(3)
-	restTop, restBottom := restLayout(m)
-	sizes := []float32{112, 60, 48}
-
-	// Курсор на верхней границе первой иконки: верх панели остаётся на месте.
-	cursorY := restTop + m.pad
-	fl := flowLayout(m, restTop, sizes, cursorY)
-	approx(t, "верх закреплён", fl.barTop, restTop)
-
-	// Курсор на нижней границе последней иконки: низ панели остаётся на месте.
-	cursorY = restTop + m.pad + 3*m.base
-	fl = flowLayout(m, restTop, sizes, cursorY)
-	approx(t, "низ закреплён", fl.barTop+fl.barH, restBottom)
-
-	// Курсор далеко ниже панели: низ тоже закреплён.
-	cursorY = 5000
-	fl = flowLayout(m, restTop, sizes, cursorY)
-	approx(t, "низ закреплён (курсор ниже)", fl.barTop+fl.barH, restBottom)
-
-	// Курсор далеко выше панели: верх закреплён.
-	cursorY = -5000
-	fl = flowLayout(m, restTop, sizes, cursorY)
-	approx(t, "верх закреплён (курсор выше)", fl.barTop, restTop)
 }
 
 func TestFlowLayoutEmpty(t *testing.T) {
 	m := testMetrics(0)
 	restTop, _ := restLayout(m)
-	fl := flowLayout(m, restTop, nil, 100)
+	fl := flowLayout(m, restTop, nil)
 	approx(t, "barTop", fl.barTop, restTop)
 	approx(t, "barW", fl.barW, m.base+2*m.pad)
 	approx(t, "barH", fl.barH, m.base+2*m.pad)
@@ -259,11 +264,17 @@ func TestIdleAfterSettle(t *testing.T) {
 		t.Error("после успокоения при курсоре на панели док должен быть idle")
 	}
 
-	// Курсор сдвинулся на третью иконку (в её текущее положение на экране):
-	// цели изменились, тик снова нужен.
-	lay := d.layout()
-	d.cursorY = float32(d.winY) + lay.icons[2].y + lay.icons[2].h/2
-	if !d.stepHover() || d.hoverIdx != 2 {
+	// Курсор сдвинулся на третью иконку: после нескольких кадров анимации
+	// наведение должно смениться на неё.
+	d.cursorY = restTop + 8 + 2.5*48
+	for range 60 {
+		d.stepHover()
+		if d.hoverIdx == 2 {
+			break
+		}
+		d.stepSizes(1.0 / 144)
+	}
+	if d.hoverIdx != 2 {
 		t.Fatalf("наведение должно смениться на третью иконку, hoverIdx = %d", d.hoverIdx)
 	}
 	d.stepSizes(1.0 / 144)
@@ -280,6 +291,27 @@ func TestIdleAfterSettle(t *testing.T) {
 	}
 	if d.idle() {
 		t.Error("при курсоре вне панели док не должен быть idle")
+	}
+}
+
+func TestBounceOffset(t *testing.T) {
+	if got := bounceOffset(0); got != 0 {
+		t.Errorf("bounceOffset(0) = %v, хотели 0", got)
+	}
+	if got := bounceOffset(bounceDuration); got != 0 {
+		t.Errorf("bounceOffset(конец) = %v, хотели 0", got)
+	}
+	maxSeen := float32(0)
+	for i := 0; i <= 100; i++ {
+		remaining := bounceDuration * float32(i) / 100
+		got := bounceOffset(remaining)
+		if got < 0 || got > bounceAmplitude {
+			t.Fatalf("bounceOffset(%v) = %v вне диапазона", remaining, got)
+		}
+		maxSeen = max(maxSeen, got)
+	}
+	if maxSeen < bounceAmplitude*0.5 {
+		t.Errorf("прыжок слишком слабый: максимум %v", maxSeen)
 	}
 }
 
