@@ -49,8 +49,8 @@ type Config struct {
 	IconSize float32 `json:"iconSize"`
 	// ZoomSize — максимальный размер иконки под курсором в логических пикселях.
 	ZoomSize float32 `json:"zoomSize"`
-	// ZoomWidth — радиус зоны увеличения в шагах иконок (0.5–2). При 2 под
-	// курсором увеличиваются три иконки, между иконками — максимум четыре.
+	// ZoomWidth — радиус зоны увеличения в шагах иконок (0.5–1.5). При 1.5
+	// одновременно увеличиваются не более трёх иконок.
 	ZoomWidth float32 `json:"zoomWidth"`
 	// ZoomDurationMs — длительность анимации увеличения в миллисекундах.
 	ZoomDurationMs int `json:"zoomDurationMs"`
@@ -61,6 +61,8 @@ type Config struct {
 	HideDelayMs int `json:"hideDelayMs"`
 	// Theme — тема панели: "dark" или "light".
 	Theme string `json:"theme"`
+	// Autostart — запускать FairyDock при входе в Windows.
+	Autostart bool `json:"autostart"`
 	// Items — закреплённые приложения сверху вниз.
 	Items []Item `json:"items"`
 }
@@ -72,7 +74,7 @@ func Default() *Config {
 		Version:        Version,
 		IconSize:       48,
 		ZoomSize:       112,
-		ZoomWidth:      2,
+		ZoomWidth:      1.5,
 		ZoomDurationMs: 150,
 		Padding:        8,
 		HideDelayMs:    300,
@@ -85,9 +87,9 @@ func Default() *Config {
 // убирает пустые пути и дубликаты (без учёта регистра).
 func (c *Config) Normalize() {
 	c.Version = Version
-	c.IconSize = clamp(c.IconSize, 16, 128)
+	c.IconSize = clamp(c.IconSize, 16, 256)
 	c.ZoomSize = clamp(c.ZoomSize, 16, 256)
-	c.ZoomWidth = clamp(c.ZoomWidth, 0.5, 2)
+	c.ZoomWidth = clamp(c.ZoomWidth, 0.5, 1.5)
 	c.ZoomDurationMs = clampInt(c.ZoomDurationMs, 30, 2000)
 	c.Padding = clamp(c.Padding, 0, 32)
 	c.HideDelayMs = clampInt(c.HideDelayMs, 0, 5000)

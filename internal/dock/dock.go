@@ -73,8 +73,9 @@ type Dock struct {
 	// cfgPath — путь к config.json для сохранения изменений списка.
 	cfgPath string
 
-	scale float32    // физических пикселей на логический
-	work  win32.Rect // рабочая область первичного монитора, физические пиксели
+	scale   float32    // физических пикселей на логический
+	work    win32.Rect // рабочая область первичного монитора, физические пиксели
+	exePath string     // путь к исполняемому файлу для автозагрузки
 
 	items *itemList
 	icons *iconStore
@@ -195,6 +196,9 @@ func (d *Dock) Start() error {
 		return err
 	}
 	d.work = work
+	if exe, err := os.Executable(); err == nil {
+		d.exePath = exe
+	}
 	log.Printf("старт: масштаб %.3f, рабочая область %+v", d.scale, work)
 	if d.overlay.win != nil {
 		d.initOverlay()

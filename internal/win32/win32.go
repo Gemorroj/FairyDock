@@ -12,6 +12,12 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+)
+
+const (
+	autostartKey  = `Software\Microsoft\Windows\CurrentVersion\Run`
+	autostartName = "FairyDock"
 )
 
 var (
@@ -217,6 +223,26 @@ func ShellOpen(path string) error {
 		return fmt.Errorf("ShellExecute(%q): %w", path, err)
 	}
 	return nil
+}
+
+// SetAutostart включает или выключает запуск программы при входе в Windows
+// через ключ HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+func SetAutostart(enabled bool, exePath string) error {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, autostartKey, registry.SET_VALUE|registry.QUERY_VALUE)
+	if err != nil {
+		return fmt.Errorf("win32: ключ автозагрузки: %w", err)
+	}
+	defer k.Close()
+	if !enabled {
+		if err := k.DeleteValue(autostartName); err != nil && err != registry.ErrNotExist {
+			return fmt.Errorf("win32: автозагрузка: %w", err)
+		}
+		return nil
+	}
+	if exePath == "" {
+		return errors.New("win32: пустой путь программы для автозагрузки")
+	}
+	return k.SetStringValue(autostartName, `"`+exePath+`"`)
 }
 
 // TrimWorkingSet выгружает рабочие страницы текущего процесса из физической

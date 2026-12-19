@@ -2,6 +2,8 @@ package dock
 
 import (
 	"fmt"
+	"log"
+	"os"
 
 	"github.com/myparsleycat/fairy"
 	"github.com/myparsleycat/fairy/kit"
@@ -36,10 +38,18 @@ func (d *Dock) SettingsView(cx *fairy.Cx) *fairy.El {
 		fairy.Box().Grow(1),
 	).Gap(12).Align(fairy.Center)
 
+	autostartRow := fairy.Row(
+		fairy.Text("Автозагрузка").W(195).NoWrap().Color(t.Foreground).
+			Tooltip("Запускать FairyDock при входе в Windows"),
+		kit.Switch(d.cfg.Autostart, d.setAutostart, kit.Label("Автозагрузка")),
+		fairy.Box().Grow(1),
+	).Gap(12).Align(fairy.Center)
+
 	rows := []*fairy.El{
 		themeRow,
+		autostartRow,
 		row("Размер иконки", fmt.Sprintf("%.0f px", d.cfg.IconSize),
-			kit.Slider(float64(d.cfg.IconSize), 16, 128, 1, func(v float64) {
+			kit.Slider(float64(d.cfg.IconSize), 16, 256, 1, func(v float64) {
 				d.cfg.IconSize = float32(v)
 				d.applySettings()
 			})),
@@ -49,7 +59,7 @@ func (d *Dock) SettingsView(cx *fairy.Cx) *fairy.El {
 				d.applySettings()
 			})),
 		row("Зона увеличения", fmt.Sprintf("%.1f", d.cfg.ZoomWidth),
-			kit.Slider(float64(d.cfg.ZoomWidth), 0.5, 2, 0.1, func(v float64) {
+			kit.Slider(float64(d.cfg.ZoomWidth), 0.5, 1.5, 0.1, func(v float64) {
 				d.cfg.ZoomWidth = float32(v)
 				d.applySettings()
 			})),
@@ -89,6 +99,21 @@ func (d *Dock) SettingsView(cx *fairy.Cx) *fairy.El {
 			kit.Button("Готово", d.CloseSettings),
 		).Gap(8).Align(fairy.Center),
 	).WFull().HFull().Gap(20).Pad(24).Fill(t.Background)
+}
+
+// setAutostart включает или выключает запуск при входе в Windows.
+func (d *Dock) setAutostart(on bool) {
+	path := d.exePath
+	if path == "" {
+		path, _ = os.Executable()
+		d.exePath = path
+	}
+	if err := d.pf.SetAutostart(on, path); err != nil {
+		log.Printf("автозагрузка: %v", err)
+		return
+	}
+	d.cfg.Autostart = on
+	d.applySettings()
 }
 
 // applyTheme переключает тему окна настроек и панели.
@@ -131,6 +156,9 @@ func (d *Dock) applySettings() {
 // сохраняя список элементов.
 func (d *Dock) resetSettings() {
 	def := config.Default()
+	if d.cfg.Autostart {
+		d.setAutostart(false)
+	}
 	d.cfg.IconSize = def.IconSize
 	d.cfg.ZoomSize = def.ZoomSize
 	d.cfg.ZoomWidth = def.ZoomWidth

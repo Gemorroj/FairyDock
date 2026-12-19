@@ -16,7 +16,7 @@ func approx(t *testing.T, name string, got, want float32) {
 }
 
 func testMetrics(n int) metrics {
-	return metrics{base: 48, zoom: 112, zoomWidth: 2, pad: 8, n: n, workW: 2560, workH: 1392}
+	return metrics{base: 48, zoom: 112, zoomWidth: 1.5, pad: 8, n: n, workW: 2560, workH: 1392}
 }
 
 func TestRestLayout(t *testing.T) {
@@ -103,15 +103,15 @@ func TestZoomAffectedCount(t *testing.T) {
 	if got := affected(center(4)); got != 3 {
 		t.Errorf("под курсором увеличено %d иконок, хотели 3", got)
 	}
-	// Курсор между иконками — четыре.
-	if got := affected(center(4) + m.base/2); got != 4 {
-		t.Errorf("между иконками увеличено %d иконок, хотели 4", got)
+	// Курсор между иконками — только две ближайшие.
+	if got := affected(center(4) + m.base/2); got != 2 {
+		t.Errorf("между иконками увеличено %d иконок, хотели 2", got)
 	}
-	// В любой точке не больше четырёх.
+	// В любой точке не больше трёх.
 	for i := -10; i <= 10; i++ {
 		y := center(4) + float32(i)*m.base/20
-		if got := affected(y); got > 4 {
-			t.Fatalf("в точке offset=%d/20 увеличено %d иконок (>4)", i, got)
+		if got := affected(y); got > 3 {
+			t.Fatalf("в точке offset=%d/20 увеличено %d иконок (>3)", i, got)
 		}
 	}
 }

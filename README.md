@@ -21,11 +21,12 @@ go vet ./...
 {
   "iconSize": 48,
   "zoomSize": 112,
-  "zoomWidth": 2,
+  "zoomWidth": 1.5,
   "zoomDurationMs": 150,
   "padding": 8,
   "hideDelayMs": 300,
   "theme": "dark",
+  "autostart": false,
   "items": [
     { "path": "C:\\Apps\\Firefox.lnk", "title": "Firefox" },
     { "path": "C:\\Apps\\Max.lnk" }

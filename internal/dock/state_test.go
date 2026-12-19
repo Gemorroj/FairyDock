@@ -66,12 +66,14 @@ func (w *fakeWindow) runPosted() {
 
 // fakePlatform — поддельные Win32-операции с управляемым курсором.
 type fakePlatform struct {
-	work       win32.Rect
-	x, y       int
-	cursorOK   bool
-	bounds     []bounds
-	trims      int
-	foreground uintptr
+	work         win32.Rect
+	x, y         int
+	cursorOK     bool
+	bounds       []bounds
+	trims        int
+	foreground   uintptr
+	autostart    bool
+	autostartExe string
 }
 
 func (p *fakePlatform) WorkArea() (win32.Rect, error) { return p.work, nil }
@@ -92,6 +94,12 @@ func (p *fakePlatform) UpdateWindow(hwnd uintptr) {}
 func (p *fakePlatform) FlushDwm() {}
 
 func (p *fakePlatform) ShellOpen(path string) error { return nil }
+
+func (p *fakePlatform) SetAutostart(enabled bool, exePath string) error {
+	p.autostart = enabled
+	p.autostartExe = exePath
+	return nil
+}
 
 func (p *fakePlatform) InfoBox(owner uintptr, title, text string) {}
 
@@ -556,7 +564,7 @@ func TestDragOverlayShownAndHidden(t *testing.T) {
 }
 
 func TestSettingsMenuAndApply(t *testing.T) {
-	d, _, _ := newTestDock(t, 2, 300)
+	d, _, p := newTestDock(t, 2, 300)
 	d.cfgPath = filepath.Join(t.TempDir(), "config.json")
 	sw := &fakeWindow{scale: 1}
 	d.settings = sw
@@ -595,12 +603,16 @@ func TestSettingsMenuAndApply(t *testing.T) {
 	if d.SettingsView(nil) == nil {
 		t.Fatal("View настроек пуст")
 	}
+	d.setAutostart(true)
+	if !d.cfg.Autostart || !p.autostart {
+		t.Fatalf("автозагрузка не включилась: cfg=%v platform=%v", d.cfg.Autostart, p.autostart)
+	}
 	d.CloseSettings()
 	if sw.hides != 1 {
 		t.Errorf("окно настроек не скрыто: hides=%d", sw.hides)
 	}
 	d.resetSettings()
-	if d.cfg.IconSize != config.Default().IconSize || d.cfg.Padding != config.Default().Padding {
+	if d.cfg.IconSize != config.Default().IconSize || d.cfg.Padding != config.Default().Padding || d.cfg.Autostart || p.autostart {
 		t.Errorf("сброс настроек не сработал: %+v", d.cfg)
 	}
 }

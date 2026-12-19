@@ -10,10 +10,10 @@ go build -ldflags="-H=windowsgui" -o bin\fairydock.exe ./cmd/fairydock  # без
 go test ./...
 go vet ./...
 gofmt -l .
-windres -i cmd\fairydock\fairydock.rc -o cmd\fairydock\fairydock.syso -O coff -F pe-x86-64 -I cmd\fairydock  # пересобрать ресурс иконки exe
+windres -i cmd\fairydock\fairydock.rc -o cmd\fairydock\fairydock.syso -O coff -F pe-x86-64 -I internal\app  # пересобрать ресурс иконки exe
 ```
 
-Иконка exe: `cmd/fairydock/fairydock.ico` (16–256 px), `fairydock.rc` и сгенерированный `fairydock.syso` (коммитится, Go линкует его автоматически).
+Иконки в `internal/app/`: `fairydock.ico` (16–256 px) для ресурса exe (`fairydock.rc`, сгенерированный `fairydock.syso` коммитится) и `icon.png` для окна настроек.
 
 Отладка: `FAIRYDOCK_DEBUG=1` (лог кадров в `fairydock.log`); сборка с `-tags fairydebug` включает `FAIRY_SCRIPT`/`FAIRY_SNAPSHOT`.
 Документация fairy: `$(go env GOMODCACHE)\github.com\myparsleycat\fairy@v0.1.49\docs\README.md`.

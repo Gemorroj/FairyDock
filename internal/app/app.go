@@ -2,6 +2,7 @@
 package app
 
 import (
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -14,6 +15,9 @@ import (
 	"github.com/Gemorroj/FairyDock/internal/dock"
 	"github.com/Gemorroj/FairyDock/internal/win32"
 )
+
+//go:embed icon.png
+var appIcon []byte
 
 // instanceID — идентификатор единственного экземпляра приложения.
 const instanceID = "com.gemorroj.fairydock"
@@ -107,6 +111,7 @@ func Run() (err error) {
 		theme := kit.T()
 		settings, err := fairy.NewWindow(fairy.Options{
 			Title:       config.AppName + " — настройки",
+			Icon:        appIcon,
 			Width:       500,
 			Height:      560,
 			MinWidth:    440,

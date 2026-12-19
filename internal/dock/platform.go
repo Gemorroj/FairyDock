@@ -30,6 +30,7 @@ type platform interface {
 	UpdateWindow(hwnd uintptr)
 	FlushDwm()
 	ShellOpen(path string) error
+	SetAutostart(enabled bool, exePath string) error
 	InfoBox(owner uintptr, title, text string)
 	ForegroundWindow() uintptr
 	SetForegroundWindow(hwnd uintptr) bool
@@ -58,6 +59,10 @@ func (win32Platform) UpdateWindow(hwnd uintptr) { win32.UpdateWindow(hwnd) }
 func (win32Platform) FlushDwm() { win32.DwmFlush() }
 
 func (win32Platform) ShellOpen(path string) error { return win32.ShellOpen(path) }
+
+func (win32Platform) SetAutostart(enabled bool, exePath string) error {
+	return win32.SetAutostart(enabled, exePath)
+}
 
 func (win32Platform) InfoBox(owner uintptr, title, text string) {
 	win32.InfoBox(owner, title, text)

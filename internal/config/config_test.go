@@ -30,7 +30,7 @@ func TestDefaultIsValid(t *testing.T) {
 	if c.Version != Version {
 		t.Errorf("Version = %d, хотели %d", c.Version, Version)
 	}
-	if c.IconSize != 48 || c.ZoomSize != 112 || c.ZoomWidth != 2 || c.Theme != ThemeDark {
+	if c.IconSize != 48 || c.ZoomSize != 112 || c.ZoomWidth != 1.5 || c.Theme != ThemeDark || c.Autostart {
 		t.Errorf("неожиданные значения по умолчанию: %+v", c)
 	}
 	if c.Items == nil || len(c.Items) != 0 {
@@ -94,7 +94,7 @@ func TestLoadNormalizesAndDeduplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.IconSize != 16 || c.ZoomSize != 16 || c.ZoomWidth != 2 || c.ZoomDurationMs != 30 || c.Padding != 32 || c.HideDelayMs != 0 || c.Theme != ThemeDark {
+	if c.IconSize != 16 || c.ZoomSize != 16 || c.ZoomWidth != 1.5 || c.ZoomDurationMs != 30 || c.Padding != 32 || c.HideDelayMs != 0 || c.Theme != ThemeDark {
 		t.Errorf("значения не приведены к допустимым: %+v", c)
 	}
 	if len(c.Items) != 4 {
@@ -166,6 +166,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	c.IconSize = 40
 	c.ZoomSize = 96
 	c.HideDelayMs = 0
+	c.Theme = ThemeLight
+	c.Autostart = true
 	c.Items = []Item{{Path: `C:\Apps\A.exe`, Title: "Первый"}, {Path: `C:\Apps\B.lnk`}}
 	if err := Save(path, c); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -174,7 +176,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got.IconSize != 40 || got.ZoomSize != 96 || got.HideDelayMs != 0 {
+	if got.IconSize != 40 || got.ZoomSize != 96 || got.HideDelayMs != 0 || got.Theme != ThemeLight || !got.Autostart {
 		t.Errorf("настройки не совпали: %+v", got)
 	}
 	if len(got.Items) != 2 || got.Items[0] != c.Items[0] || got.Items[1] != c.Items[1] {
