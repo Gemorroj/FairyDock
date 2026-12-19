@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/myparsleycat/fairy"
+	"github.com/myparsleycat/fairy/kit"
 
 	"github.com/Gemorroj/FairyDock/internal/config"
 	"github.com/Gemorroj/FairyDock/internal/dock"
@@ -59,6 +60,11 @@ func Run() (err error) {
 	}
 
 	err = fairy.Main(func() error {
+		if cfg.Theme == config.ThemeLight {
+			kit.Use(kit.Light())
+		} else {
+			kit.Use(kit.Dark())
+		}
 		w, err := fairy.NewWindow(fairy.Options{
 			Title:       config.AppName,
 			Width:       200,
@@ -98,8 +104,35 @@ func Run() (err error) {
 		if err != nil {
 			return fmt.Errorf("окно перетаскивания: %w", err)
 		}
-		// Стиль окон меняем, пока они скрыты: иначе кнопка на панели задач
-		// могла бы успеть появиться.
+		theme := kit.T()
+		settings, err := fairy.NewWindow(fairy.Options{
+			Title:       config.AppName + " — настройки",
+			Width:       500,
+			Height:      560,
+			MinWidth:    440,
+			MinHeight:   500,
+			Dark:        cfg.Theme != config.ThemeLight,
+			Background:  theme.Background,
+			TextColor:   theme.Foreground,
+			StartHidden: true,
+			View: func(cx *fairy.Cx) *fairy.El {
+				if d == nil {
+					return fairy.Box().Fill(kit.T().Background)
+				}
+				return d.SettingsView(cx)
+			},
+			OnClose: func() bool {
+				if d != nil {
+					d.CloseSettings()
+				}
+				return false
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("окно настроек: %w", err)
+		}
+		// Стиль окон дока меняем, пока они скрыты: иначе кнопка на панели
+		// задач могла бы успеть появиться.
 		if err := win32.DockWindowStyle(w.HWND()); err != nil {
 			return err
 		}
@@ -108,6 +141,7 @@ func Run() (err error) {
 		}
 		d = dock.New(w, cfg, cfgPath)
 		d.SetOverlay(overlay)
+		d.SetSettings(settings)
 		if err := d.Start(); err != nil {
 			return fmt.Errorf("запуск дока: %w", err)
 		}

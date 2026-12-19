@@ -68,7 +68,7 @@ func verticalOverflowMargin(m metrics) float32 {
 	}
 	// Запас рассчитан и на перетаскивание: промежуток под иконку и
 	// увеличение соседей дают до 1.5*(zoom-base) прироста с каждой стороны.
-	return 1.5*(m.zoom-m.base) + 2*m.pad
+	return 1.5*max(m.zoom-m.base, 0) + 2*m.pad
 }
 
 // zoomTarget возвращает целевой размер иконки index, когда курсор находится
@@ -78,6 +78,9 @@ func verticalOverflowMargin(m metrics) float32 {
 // равен двум шагам: под курсором увеличиваются три иконки (текущая и соседи),
 // а между иконками — максимум четыре.
 func zoomTarget(m metrics, restTop, cursorY float32, index int) float32 {
+	if m.zoom <= m.base {
+		return m.base
+	}
 	radius := m.zoomWidth * m.base
 	center := restTop + m.pad + (float32(index)+0.5)*m.base
 	d := float32(math.Abs(float64(cursorY - center)))
@@ -239,7 +242,7 @@ func dropIndex(y, iconTop, base float32, n int) int {
 // clampSize ограничивает размер иконки: не меньше базового и не больше
 // максимального с небольшим запасом на упругий перелёт пружины.
 func clampSize(v, base, zoom float32) float32 {
-	return min(max(v, base), zoom*1.25)
+	return min(max(v, base), max(base, zoom*1.25))
 }
 
 // approach экспоненциально приближает cur к target за шаг с коэффициентом k.

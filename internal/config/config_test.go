@@ -30,7 +30,7 @@ func TestDefaultIsValid(t *testing.T) {
 	if c.Version != Version {
 		t.Errorf("Version = %d, хотели %d", c.Version, Version)
 	}
-	if c.IconSize != 48 || c.ZoomSize != 112 || c.ZoomWidth != 2 {
+	if c.IconSize != 48 || c.ZoomSize != 112 || c.ZoomWidth != 2 || c.Theme != ThemeDark {
 		t.Errorf("неожиданные значения по умолчанию: %+v", c)
 	}
 	if c.Items == nil || len(c.Items) != 0 {
@@ -78,7 +78,7 @@ func TestLoadNormalizesAndDeduplicates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	data := `{
 		"iconSize": 1, "zoomSize": 5, "zoomWidth": 99, "zoomDurationMs": 1,
-		"padding": 100, "hideDelayMs": -5,
+		"padding": 100, "hideDelayMs": -5, "theme": "neon",
 		"items": [
 			{"path": "C:\\Apps\\A.exe"},
 			{"path": "c:\\apps\\a.EXE"},
@@ -94,7 +94,7 @@ func TestLoadNormalizesAndDeduplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.IconSize != 16 || c.ZoomSize != 16 || c.ZoomWidth != 2 || c.ZoomDurationMs != 30 || c.Padding != 32 || c.HideDelayMs != 0 {
+	if c.IconSize != 16 || c.ZoomSize != 16 || c.ZoomWidth != 2 || c.ZoomDurationMs != 30 || c.Padding != 32 || c.HideDelayMs != 0 || c.Theme != ThemeDark {
 		t.Errorf("значения не приведены к допустимым: %+v", c)
 	}
 	if len(c.Items) != 4 {

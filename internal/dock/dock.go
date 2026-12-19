@@ -84,9 +84,10 @@ type Dock struct {
 
 	cursorX, cursorY float32 // курсор в логических координатах рабочей области
 
-	drag    *dragState
-	ghost   *ghostState
-	overlay overlayState
+	drag     *dragState
+	ghost    *ghostState
+	overlay  overlayState
+	settings window // отдельное окно настроек панели
 
 	slideTarget float32 // 1 — док показан, 0 — спрятан
 	slide       *motion.Track
@@ -126,6 +127,33 @@ func (d *Dock) SetOverlay(w *fairy.Window) {
 		return
 	}
 	d.overlay.win = w
+}
+
+// SetSettings задаёт отдельное окно настроек панели.
+func (d *Dock) SetSettings(w *fairy.Window) {
+	if w == nil {
+		d.settings = nil
+		return
+	}
+	d.settings = w
+}
+
+// showSettings открывает окно настроек панели.
+func (d *Dock) showSettings() {
+	if d.settings == nil {
+		return
+	}
+	d.settings.Show()
+	d.settings.Update()
+}
+
+// CloseSettings сохраняет настройки и скрывает окно настроек. Вызывать на
+// UI-потоке (в том числе из OnClose окна настроек).
+func (d *Dock) CloseSettings() {
+	d.saveConfig()
+	if d.settings != nil {
+		d.settings.Hide()
+	}
 }
 
 // newDock создаёт Dock с явными зависимостями; используется в тестах с
@@ -221,6 +249,7 @@ func (d *Dock) launchPath(path string) {
 // menuItems — пункты контекстного меню (одинаковые для панели и иконок).
 func (d *Dock) menuItems() []fairy.MenuItem {
 	return []fairy.MenuItem{
+		{Label: "Настройки…", OnClick: d.showSettings},
 		{Label: "О программе", OnClick: d.showAbout},
 		{Separator: true},
 		{Label: "Выход", OnClick: fairy.Quit},

@@ -4,10 +4,46 @@ import (
 	"strings"
 
 	"github.com/myparsleycat/fairy"
+
+	"github.com/Gemorroj/FairyDock/internal/config"
 )
 
 // pressScale — насколько иконка уменьшается при нажатии.
 const pressScale = 0.95
+
+// dockColors — цвета подложки, подписи и заглушек для текущей темы.
+type dockColors struct {
+	bar, barBorder, dropFill             fairy.Color
+	labelFill, labelBorder, labelText    fairy.Color
+	letterFill, letterBorder, letterText fairy.Color
+}
+
+func (d *Dock) colors() dockColors {
+	if d.cfg.Theme == config.ThemeLight {
+		return dockColors{
+			bar:          fairy.RGBA(244, 246, 250, 0.86),
+			barBorder:    fairy.RGBA(25, 32, 48, 0.22),
+			dropFill:     fairy.RGBA(0, 0, 0, 0.06),
+			labelFill:    fairy.RGBA(255, 255, 255, 0.96),
+			labelBorder:  fairy.RGBA(25, 32, 48, 0.18),
+			labelText:    fairy.RGBA(18, 22, 30, 0.96),
+			letterFill:   fairy.RGBA(176, 190, 214, 0.90),
+			letterBorder: fairy.RGBA(25, 32, 48, 0.18),
+			letterText:   fairy.RGBA(18, 22, 30, 0.90),
+		}
+	}
+	return dockColors{
+		bar:          fairy.RGBA(22, 24, 30, 0.76),
+		barBorder:    fairy.RGBA(255, 255, 255, 0.12),
+		dropFill:     fairy.RGBA(255, 255, 255, 0.10),
+		labelFill:    fairy.RGBA(52, 56, 68, 0.95),
+		labelBorder:  fairy.Transparent,
+		labelText:    fairy.RGBA(255, 255, 255, 0.96),
+		letterFill:   fairy.RGBA(96, 116, 156, 0.85),
+		letterBorder: fairy.RGBA(255, 255, 255, 0.25),
+		letterText:   fairy.RGBA(255, 255, 255, 0.92),
+	}
+}
 
 // placedIcon — иконка на экране. Координаты локальные (окно), а при
 // перетаскивании — координаты рабочей области (окно занимает её целиком).
@@ -256,6 +292,7 @@ func (d *Dock) View(cx *fairy.Cx) *fairy.El {
 	d.syncFileDrag(len(paths) > 0, len(paths))
 
 	lay := d.layout()
+	c := d.colors()
 	// Принимаем файлы по всему окну, включая прозрачные поля вокруг подложки:
 	// иначе над ними fairy не находит цель и показывает запрет.
 	root := fairy.Box().
@@ -265,15 +302,14 @@ func (d *Dock) View(cx *fairy.Cx) *fairy.El {
 		AcceptFiles(acceptDroppedFiles).
 		OnFileDrop(d.onFileDrop)
 
-	// Панель — простое тёмное полупрозрачное стекло со скруглением. Она же
-	// цель для файлов и меню.
+	// Панель — полупрозрачное стекло со скруглением. Она же цель для файлов и меню.
 	bar := fairy.Box().
 		Key("bar").
 		Left(lay.barX).Top(lay.barY).Size(lay.barW, lay.barH).
 		Radius(barRadius).
-		Fill(fairy.RGBA(22, 24, 30, 0.76)).
-		Border(1, fairy.RGBA(255, 255, 255, 0.12)).
-		DropFill(fairy.RGBA(255, 255, 255, 0.10)).
+		Fill(c.bar).
+		Border(1, c.barBorder).
+		DropFill(c.dropFill).
 		DropBorder(fairy.RGBA(120, 180, 255, 0.95)).
 		AcceptFiles(acceptDroppedFiles).
 		OnFileDrop(d.onFileDrop).
@@ -292,14 +328,15 @@ func (d *Dock) View(cx *fairy.Cx) *fairy.El {
 	root.Child(fairy.Box(
 		fairy.Text(lb.text).
 			Font(labelFontName).FontSize(labelFont).NoWrap().Ellipsis().
-			Color(fairy.RGBA(255, 255, 255, 0.96)),
+			Color(c.labelText),
 	).
 		Key("label").
 		Left(lb.x).Top(lb.y).Size(lb.w, lb.h).
 		Hidden(lay.label == nil).
 		PadXY(labelPadX, 0).Center().
 		Radius(7).
-		Fill(fairy.RGBA(52, 56, 68, 0.95)))
+		Border(1, c.labelBorder).
+		Fill(c.labelFill))
 
 	return root
 }
@@ -338,9 +375,10 @@ func (d *Dock) iconContent(s *slot, size float32) *fairy.El {
 	if r := []rune(title); len(r) > 0 {
 		letter = strings.ToUpper(string(r[0]))
 	}
+	c := d.colors()
 	return fairy.Box(
-		fairy.Text(letter).FontSize(size*0.42).Bold().Color(fairy.RGBA(255, 255, 255, 0.92)),
+		fairy.Text(letter).FontSize(size*0.42).Bold().Color(c.letterText),
 	).WFull().HFull().Center().Radius(size*0.22).
-		Fill(fairy.RGBA(96, 116, 156, 0.85)).
-		Border(1, fairy.RGBA(255, 255, 255, 0.25))
+		Fill(c.letterFill).
+		Border(1, c.letterBorder)
 }

@@ -20,6 +20,8 @@ type fakeWindow struct {
 	tickFn  func(dt float32) bool
 	ticking bool
 	updates int
+	shows   int
+	hides   int
 	posted  []func()
 }
 
@@ -45,6 +47,12 @@ func (w *fakeWindow) Tick(key string, f func(dt float32) bool) {
 func (w *fakeWindow) PostQuiet(f func()) { w.posted = append(w.posted, f) }
 
 func (w *fakeWindow) Update() { w.updates++ }
+
+func (w *fakeWindow) Show() { w.shows++ }
+
+func (w *fakeWindow) Hide() { w.hides++ }
+
+func (w *fakeWindow) SetColors(dark bool, background, text fairy.Color) {}
 
 func (w *fakeWindow) PopupMenu(x, y float32, items []fairy.MenuItem) error { return nil }
 
@@ -544,6 +552,56 @@ func TestDragOverlayShownAndHidden(t *testing.T) {
 	d.onIconDrag(0, fairy.DragEvent{Phase: fairy.DragEnd, Canceled: true})
 	if d.overlay.on {
 		t.Error("после отмены перетаскивания оверлей не скрыт")
+	}
+}
+
+func TestSettingsMenuAndApply(t *testing.T) {
+	d, _, _ := newTestDock(t, 2, 300)
+	d.cfgPath = filepath.Join(t.TempDir(), "config.json")
+	sw := &fakeWindow{scale: 1}
+	d.settings = sw
+	items := d.menuItems()
+	if len(items) == 0 || items[0].Label != "Настройки…" || items[0].OnClick == nil {
+		t.Fatalf("в меню нет пункта настроек: %+v", items)
+	}
+	items[0].OnClick()
+	if sw.shows != 1 || sw.updates == 0 {
+		t.Fatalf("окно настроек не открыто: shows=%d updates=%d", sw.shows, sw.updates)
+	}
+
+	d.shown.Store(true)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	d.applyBoundsNow()
+	d.cfg.IconSize = 64
+	d.cfg.ZoomSize = 160
+	d.cfg.Padding = 12
+	d.applySettings()
+	if d.cfg.ZoomSize != 160 {
+		t.Fatalf("zoomSize изменился: %v, хотели 160", d.cfg.ZoomSize)
+	}
+	// Ползунки независимы: zoomSize можно выставить меньше iconSize.
+	d.cfg.ZoomSize = 48
+	d.applySettings()
+	if d.cfg.ZoomSize != 48 {
+		t.Fatalf("zoomSize ограничен iconSize: %v", d.cfg.ZoomSize)
+	}
+	d.cfg.ZoomSize = 160
+	d.applySettings()
+	lay := d.layout()
+	if lay.barW != 64+2*12 {
+		t.Errorf("ширина панели не применилась: %v", lay.barW)
+	}
+	if d.SettingsView(nil) == nil {
+		t.Fatal("View настроек пуст")
+	}
+	d.CloseSettings()
+	if sw.hides != 1 {
+		t.Errorf("окно настроек не скрыто: hides=%d", sw.hides)
+	}
+	d.resetSettings()
+	if d.cfg.IconSize != config.Default().IconSize || d.cfg.Padding != config.Default().Padding {
+		t.Errorf("сброс настроек не сработал: %+v", d.cfg)
 	}
 }
 

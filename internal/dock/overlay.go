@@ -32,11 +32,12 @@ type overlayScene struct {
 // запас для разлетающихся при удалении осколков.
 func (d *Dock) overlaySize(m metrics) (float32, float32) {
 	const shardSpread = 90.0
+	iconMax := max(m.zoom, m.base) * 1.25
 	w := max(
-		m.zoom*1.25+labelGap+labelMaxW+labelRight+2*m.pad,
-		m.zoom*1.25+2*shardSpread+2*m.pad,
+		iconMax+labelGap+labelMaxW+labelRight+2*m.pad,
+		iconMax+2*shardSpread+2*m.pad,
 	)
-	h := max(m.zoom*1.25, labelHeight) + 2*shardSpread + 2*m.pad
+	h := max(iconMax, labelHeight) + 2*shardSpread + 2*m.pad
 	if m.workW > 0 {
 		w = min(w, m.workW)
 	}
@@ -314,16 +315,18 @@ func (d *Dock) OverlayView(cx *fairy.Cx) *fairy.El {
 	if lb == nil {
 		lb = &placedLabel{}
 	}
+	c := d.colors()
 	root.Child(fairy.Box(
 		fairy.Text(lb.text).
 			Font(labelFontName).FontSize(labelFont*sc).NoWrap().Ellipsis().
-			Color(fairy.RGBA(255, 255, 255, 0.96)),
+			Color(c.labelText),
 	).
 		Key("overlay-label").
 		Left((lb.x-d.overlay.x)*sc).Top((lb.y-d.overlay.y)*sc).Size(lb.w*sc, lb.h*sc).
 		Hidden(scene.label == nil).
 		PadXY(labelPadX*sc, 0).Center().
-		Radius(7 * sc).
-		Fill(fairy.RGBA(52, 56, 68, 0.95)))
+		Radius(7*sc).
+		Border(1, c.labelBorder).
+		Fill(c.labelFill))
 	return root
 }

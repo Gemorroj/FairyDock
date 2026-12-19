@@ -25,6 +25,7 @@ go vet ./...
   "zoomDurationMs": 150,
   "padding": 8,
   "hideDelayMs": 300,
+  "theme": "dark",
   "items": [
     { "path": "C:\\Apps\\Firefox.lnk", "title": "Firefox" },
     { "path": "C:\\Apps\\Max.lnk" }
@@ -33,3 +34,4 @@ go vet ./...
 ```
 
 Можно добавлять файлы, ярлыки и папки любых типов; `title` необязателен.
+Основные параметры панели и тема (`dark` или `light`) меняются в окне «Настройки…» из контекстного меню.

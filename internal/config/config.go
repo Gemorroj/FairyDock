@@ -19,6 +19,9 @@ const (
 	FileName = "config.json"
 	// Version — версия формата файла настроек, которую понимает программа.
 	Version = 1
+
+	ThemeDark  = "dark"
+	ThemeLight = "light"
 )
 
 // Item — закреплённый на доке файл, ярлык или папка.
@@ -56,6 +59,8 @@ type Config struct {
 	// HideDelayMs — задержка перед скрытием после ухода курсора, миллисекунды.
 	// 0 — прятать сразу.
 	HideDelayMs int `json:"hideDelayMs"`
+	// Theme — тема панели: "dark" или "light".
+	Theme string `json:"theme"`
 	// Items — закреплённые приложения сверху вниз.
 	Items []Item `json:"items"`
 }
@@ -71,6 +76,7 @@ func Default() *Config {
 		ZoomDurationMs: 150,
 		Padding:        8,
 		HideDelayMs:    300,
+		Theme:          ThemeDark,
 		Items:          []Item{},
 	}
 }
@@ -80,11 +86,14 @@ func Default() *Config {
 func (c *Config) Normalize() {
 	c.Version = Version
 	c.IconSize = clamp(c.IconSize, 16, 128)
-	c.ZoomSize = clamp(c.ZoomSize, c.IconSize, 256)
+	c.ZoomSize = clamp(c.ZoomSize, 16, 256)
 	c.ZoomWidth = clamp(c.ZoomWidth, 0.5, 2)
 	c.ZoomDurationMs = clampInt(c.ZoomDurationMs, 30, 2000)
 	c.Padding = clamp(c.Padding, 0, 32)
 	c.HideDelayMs = clampInt(c.HideDelayMs, 0, 5000)
+	if c.Theme != ThemeLight {
+		c.Theme = ThemeDark
+	}
 
 	items := make([]Item, 0, len(c.Items))
 	for _, it := range c.Items {

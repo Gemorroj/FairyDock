@@ -14,6 +14,9 @@ type window interface {
 	Tick(key string, f func(dt float32) bool)
 	PostQuiet(f func())
 	Update()
+	Show()
+	Hide()
+	SetColors(dark bool, background, text fairy.Color)
 	PopupMenu(x, y float32, items []fairy.MenuItem) error
 }
 
