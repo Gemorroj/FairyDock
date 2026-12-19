@@ -110,6 +110,9 @@ func (d *Dock) idle() bool {
 	if d.drag != nil || d.slideTarget == 0 || !d.slideSettled() {
 		return false
 	}
+	if d.ghost != nil || d.file.preview {
+		return false
+	}
 	for _, s := range d.items.slots {
 		if s.size.Moving() || s.bounce > 0 {
 			return false
@@ -137,13 +140,31 @@ func (d *Dock) frameTick(dt float32) bool {
 	}
 
 	viewChanged := false
+	overlayDirty := d.dragMoved
+	d.dragMoved = false
+	if overlayDirty && !d.overlay.on {
+		// Пока оверлей готовится, перетаскиваемая иконка видна в основном окне.
+		viewChanged = true
+	}
 	if d.drag == nil {
 		if d.stepHover() {
 			viewChanged = true
 		}
-		if d.stepSizes(dt) {
-			viewChanged = true
-		}
+	} else {
+		d.updateDragZoom()
+	}
+	if d.stepSizes(dt) {
+		viewChanged = true
+	}
+	if d.stepFilePreview(dt) {
+		viewChanged = true
+	}
+	if d.drag != nil && d.stepDrag(dt) {
+		viewChanged = true
+	}
+	if d.stepGhost(dt) {
+		viewChanged = true
+		overlayDirty = overlayDirty || d.ghost != nil
 	}
 	if d.stepBounce(dt) {
 		viewChanged = true
@@ -160,6 +181,7 @@ func (d *Dock) frameTick(dt float32) bool {
 		return false
 	}
 	d.syncBoundsFromTick()
+	d.syncOverlay(overlayDirty)
 	if viewChanged {
 		d.w.Update()
 	}
@@ -177,8 +199,7 @@ func (d *Dock) frameTick(dt float32) bool {
 }
 
 // stepHover обновляет наведение и целевые размеры иконок по позиции курсора.
-// Во время перетаскивания файлов увеличение отключено, чтобы линия вставки и
-// позиция дропа не расходились с неподвижной раскладкой.
+// Во время перетаскивания файлов подпись скрыта, но увеличение остаётся.
 // Возвращает true, если сменилась наведённая иконка или подпись.
 func (d *Dock) stepHover() bool {
 	m := d.metrics()
@@ -190,9 +211,9 @@ func (d *Dock) stepHover() bool {
 	oldHover := d.hoverIdx
 
 	inside := d.insideBar(lay)
-	zoom := d.slideTarget > 0 && inside && !d.fileDrag
+	zoom := d.slideTarget > 0 && inside
 	hover := -1
-	if zoom {
+	if zoom && !d.file.active {
 		hover = d.iconAt(lay, lx, ly)
 	}
 	d.hoverIdx = hover
@@ -225,6 +246,18 @@ func (d *Dock) stepSizes(dt float32) bool {
 	return changed
 }
 
+// stepGhost продвигает рассыпание удалённой иконки.
+func (d *Dock) stepGhost(dt float32) bool {
+	if d.ghost == nil {
+		return false
+	}
+	d.ghost.time -= dt
+	if d.ghost.time <= 0 {
+		d.ghost = nil
+	}
+	return true
+}
+
 // stepBounce продвигает прыжки иконок после клика.
 // Возвращает true, если хотя бы один прыжок ещё активен.
 func (d *Dock) stepBounce(dt float32) bool {
@@ -251,7 +284,7 @@ func (d *Dock) slideSettled() bool {
 // stepAutoHide прячет док, когда курсор ушёл с панели и выдержана задержка.
 // Возвращает true, если в этом кадре началось скрытие.
 func (d *Dock) stepAutoHide(dt float32) bool {
-	if d.drag != nil || d.menuOpen || d.fileDrag || d.slideTarget == 0 {
+	if d.drag != nil || d.menuOpen || d.file.active || d.ghost != nil || d.slideTarget == 0 {
 		d.hideTimer = 0
 		return false
 	}
@@ -303,6 +336,9 @@ func (d *Dock) finishHide() {
 		s.bounce = 0
 	}
 	d.slide.Set([4]float32{0})
+	d.ghost = nil
+	d.hideOverlay()
+	d.resetFilePreview()
 	d.activatePending.Store(false)
 	// Док спрятан и почти всё время лежит за краем — выгружаем рабочие
 	// страницы из физической памяти, при следующем показе они вернутся.
@@ -345,11 +381,6 @@ func (d *Dock) iconAt(lay layout, lx, ly float32) int {
 
 // desiredBounds вычисляет, где и какого размера должно быть окно сейчас.
 func (d *Dock) desiredBounds() bounds {
-	if d.drag != nil {
-		// При перетаскивании окно занимает всю рабочую область: так иконку
-		// можно утащить в любую точку экрана и увидеть её под курсором.
-		return bounds{d.work.Left, d.work.Top, d.work.Width(), d.work.Height()}
-	}
 	lay := d.layout()
 	slide := min(max(d.slide.Current()[0], 0), 1)
 	originX := -(lay.winW + hideGap) * (1 - slide)

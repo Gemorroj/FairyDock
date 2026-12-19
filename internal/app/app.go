@@ -78,12 +78,36 @@ func Run() (err error) {
 		if err != nil {
 			return fmt.Errorf("окно дока: %w", err)
 		}
-		// Стиль окна меняем, пока оно скрыто: иначе кнопка на панели задач
+		// Небольшое прозрачное окно-оверлей рисует перетаскиваемую иконку и
+		// её рассыпание при удалении, чтобы основной док не менял размер.
+		overlay, err := fairy.NewWindow(fairy.Options{
+			Title:       config.AppName,
+			Width:       200,
+			Height:      600,
+			Frameless:   true,
+			Transparent: true,
+			StartHidden: true,
+			Background:  fairy.Transparent,
+			View: func(cx *fairy.Cx) *fairy.El {
+				if d == nil {
+					return fairy.Box()
+				}
+				return d.OverlayView(cx)
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("окно перетаскивания: %w", err)
+		}
+		// Стиль окон меняем, пока они скрыты: иначе кнопка на панели задач
 		// могла бы успеть появиться.
 		if err := win32.DockWindowStyle(w.HWND()); err != nil {
 			return err
 		}
+		if err := win32.DockWindowStyle(overlay.HWND()); err != nil {
+			return fmt.Errorf("стиль окна перетаскивания: %w", err)
+		}
 		d = dock.New(w, cfg, cfgPath)
+		d.SetOverlay(overlay)
 		if err := d.Start(); err != nil {
 			return fmt.Errorf("запуск дока: %w", err)
 		}

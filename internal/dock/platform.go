@@ -23,6 +23,9 @@ type platform interface {
 	CursorPos() (x, y int, ok bool)
 	SetClientRect(hwnd uintptr, x, y, w, h int) error
 	ShowNoActivate(hwnd uintptr)
+	ShowTopmostNoActivate(hwnd uintptr)
+	UpdateWindow(hwnd uintptr)
+	FlushDwm()
 	ShellOpen(path string) error
 	InfoBox(owner uintptr, title, text string)
 	ForegroundWindow() uintptr
@@ -42,6 +45,14 @@ func (win32Platform) SetClientRect(hwnd uintptr, x, y, w, h int) error {
 }
 
 func (win32Platform) ShowNoActivate(hwnd uintptr) { win32.ShowNoActivate(hwnd) }
+
+func (win32Platform) ShowTopmostNoActivate(hwnd uintptr) {
+	win32.ShowTopmostNoActivate(hwnd)
+}
+
+func (win32Platform) UpdateWindow(hwnd uintptr) { win32.UpdateWindow(hwnd) }
+
+func (win32Platform) FlushDwm() { win32.DwmFlush() }
 
 func (win32Platform) ShellOpen(path string) error { return win32.ShellOpen(path) }
 

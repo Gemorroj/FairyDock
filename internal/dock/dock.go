@@ -44,12 +44,23 @@ type slot struct {
 
 // dragState — состояние перетаскивания иконки внутри дока.
 type dragState struct {
-	idx        int     // индекс перетаскиваемого элемента
-	target     int     // позиция вставки в итоговом списке (0..n-1)
-	overRemove bool    // курсор в зоне удаления
-	x, y       float32 // курсор в логических координатах рабочей области
-	offX, offY float32 // смещение курсора от центра иконки при захвате
-	size       float32 // размер перетаскиваемой иконки (как при захвате)
+	idx        int       // индекс перетаскиваемого элемента
+	target     int       // позиция вставки в итоговом списке (0..n-1)
+	overRemove bool      // курсор в зоне удаления
+	x, y       float32   // курсор в логических координатах рабочей области
+	offX, offY float32   // смещение курсора от центра иконки при захвате
+	size       float32   // размер перетаскиваемой иконки (как при захвате)
+	ys         []float32 // сглаженные Y остальных иконок (координаты рабочей области)
+	gap        float32   // высота промежутка под перетаскиваемую иконку
+	slideW     float32   // ширина обычного окна для пересчёта выезда панели
+}
+
+// ghostState — иконка, рассыпающаяся после удаления перетаскиванием.
+type ghostState struct {
+	icon *fairy.Image
+	x, y float32 // центр в координатах рабочей области
+	size float32
+	time float32 // оставшееся время анимации, секунды
 }
 
 // Dock — состояние и логика дока. Всё, кроме watchCursor и воркера значков
@@ -68,17 +79,21 @@ type Dock struct {
 	items *itemList
 	icons *iconStore
 
-	hoverIdx int // индекс иконки под курсором или -1
+	hoverIdx  int  // индекс иконки под курсором или -1
+	dragMoved bool // курсор перетаскивания сдвинулся с прошлого кадра
 
 	cursorX, cursorY float32 // курсор в логических координатах рабочей области
 
-	drag *dragState
+	drag    *dragState
+	ghost   *ghostState
+	overlay overlayState
 
 	slideTarget float32 // 1 — док показан, 0 — спрятан
 	slide       *motion.Track
 	hideTimer   float32 // сколько секунд курсор вне панели
 	menuOpen    bool    // открыто контекстное меню — не прячемся
-	fileDrag    bool    // над окном тащат файлы из проводника
+
+	file fileDropState // предпросмотр вставки файлов из проводника
 
 	winX, winY, winW, winH int  // применённый прямоугольник клиентской области, физ. px
 	boundsPosted           bool // запрошено отложенное применение размеров окна
@@ -100,6 +115,17 @@ func New(w *fairy.Window, cfg *config.Config, cfgPath string) *Dock {
 		win = w
 	}
 	return newDock(win, win32Platform{}, icons.Extract, cfg, cfgPath)
+}
+
+// SetOverlay задаёт небольшое вспомогательное окно для перетаскиваемой
+// иконки и её рассыпания при удалении. Без него основной док разворачивался
+// бы на весь экран при перетаскивании и мигал на смене размера.
+func (d *Dock) SetOverlay(w *fairy.Window) {
+	if w == nil {
+		d.overlay.win = nil
+		return
+	}
+	d.overlay.win = w
 }
 
 // newDock создаёт Dock с явными зависимостями; используется в тестах с
@@ -142,6 +168,9 @@ func (d *Dock) Start() error {
 	}
 	d.work = work
 	log.Printf("старт: масштаб %.3f, рабочая область %+v", d.scale, work)
+	if d.overlay.win != nil {
+		d.initOverlay()
+	}
 
 	for _, s := range d.items.slots {
 		d.icons.request(s.item.Path)

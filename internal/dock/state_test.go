@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"path/filepath"
 	"testing"
 
 	"github.com/myparsleycat/fairy"
@@ -75,6 +76,12 @@ func (p *fakePlatform) SetClientRect(hwnd uintptr, x, y, w, h int) error {
 }
 
 func (p *fakePlatform) ShowNoActivate(hwnd uintptr) {}
+
+func (p *fakePlatform) ShowTopmostNoActivate(hwnd uintptr) {}
+
+func (p *fakePlatform) UpdateWindow(hwnd uintptr) {}
+
+func (p *fakePlatform) FlushDwm() {}
 
 func (p *fakePlatform) ShellOpen(path string) error { return nil }
 
@@ -173,7 +180,7 @@ func TestAutoHideFinishesAndStopsTicker(t *testing.T) {
 	}
 }
 
-func TestStepHoverDisablesZoomDuringFileDrag(t *testing.T) {
+func TestStepHoverKeepsZoomAndHidesLabelDuringFileDrag(t *testing.T) {
 	d, _, _ := newTestDock(t, 3, 300)
 	d.slideTarget = 1
 	d.slide.Set([4]float32{1})
@@ -185,24 +192,19 @@ func TestStepHoverDisablesZoomDuringFileDrag(t *testing.T) {
 	d.cursorX = 10
 	d.cursorY = restTop + m.pad + 1.5*m.base // центр второй иконки
 
-	d.fileDrag = true
+	d.file.active = true
 	d.stepHover()
 	if d.hoverIdx != -1 {
 		t.Errorf("во время перетаскивания файлов hoverIdx = %d, хотели -1", d.hoverIdx)
 	}
-	for i, s := range d.items.slots {
-		if s.target != m.base {
-			t.Errorf("слот %d: target = %v, хотели базовый %v", i, s.target, m.base)
-		}
+	if d.items.slots[1].target <= m.base {
+		t.Errorf("во время перетаскивания файлов иконка не увеличивается: target = %v", d.items.slots[1].target)
 	}
 
-	d.fileDrag = false
+	d.file.active = false
 	d.stepHover()
 	if d.hoverIdx != 1 {
 		t.Errorf("без перетаскивания hoverIdx = %d, хотели 1", d.hoverIdx)
-	}
-	if d.items.slots[1].target <= m.base {
-		t.Errorf("наведённая иконка не увеличивается: target = %v", d.items.slots[1].target)
 	}
 }
 
@@ -211,6 +213,347 @@ func absF(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+func TestDragSmoothlyCollapsesGapOnRemove(t *testing.T) {
+	d, _, p := newTestDock(t, 3, 300)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	d.applyBoundsNow()
+	m := d.metrics()
+	restTop, _ := restLayout(m)
+	ox, oy := d.appliedOrigin()
+	lay := d.layout()
+	ic := lay.icons[1]
+	cy := oy + ic.y + ic.h/2
+	cx := ox + ic.x + ic.w/2
+	if !d.startDrag(1, fairy.DragEvent{Phase: fairy.DragStart, X: cx - ox, Y: cy - oy}) {
+		t.Fatal("startDrag не начался")
+	}
+	initialGap := d.drag.gap
+	// Пока курсор над панелью, промежуток не уменьшается.
+	for range 30 {
+		d.stepDrag(1.0 / 60)
+	}
+	if d.drag.gap != initialGap {
+		t.Errorf("промежуток на панели изменился: %v -> %v", initialGap, d.drag.gap)
+	}
+	// Уводим иконку вправо, в зону удаления.
+	d.items.slots[1].icon = &fairy.Image{}
+	p.x, p.y = 300, int(restTop+10)
+	d.onIconDrag(1, fairy.DragEvent{Phase: fairy.DragMove, X: 300, Y: restTop + 10})
+	if !d.drag.overRemove {
+		t.Fatal("курсор не попал в зону удаления")
+	}
+	for range 60 {
+		d.stepDrag(1.0 / 60)
+	}
+	if d.drag.gap >= initialGap*0.1 {
+		t.Errorf("промежуток не сжался: %v (был %v)", d.drag.gap, initialGap)
+	}
+	d.onIconDrag(1, fairy.DragEvent{Phase: fairy.DragEnd, X: 300, Y: restTop + 10})
+	if len(d.items.slots) != 2 {
+		t.Fatalf("элемент не удалён: slots=%d", len(d.items.slots))
+	}
+	if d.ghost == nil {
+		t.Fatal("после удаления не запущено рассыпание иконки")
+	}
+	d.stepGhost(ghostDuration)
+	if d.ghost != nil {
+		t.Error("рассыпание иконки не завершилось")
+	}
+}
+
+func TestDragStartDoesNotJump(t *testing.T) {
+	d, _, p := newTestDock(t, 5, 300)
+	d.shown.Store(true)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	m := d.metrics()
+	restTop, _ := restLayout(m)
+	d.cursorX, d.cursorY = 20, restTop+m.pad+1.5*m.base
+	p.x, p.y = 20, int(d.cursorY)
+	d.applyBoundsNow()
+	for range 120 {
+		d.stepHover()
+		d.stepSizes(1.0 / 60)
+	}
+	d.applyBoundsNow()
+	ox, oy := d.appliedOrigin()
+	normal := d.layout()
+	ic := normal.icons[1]
+	// Хватаем иконку за правый верхний край: раньше это могло сразу
+	// включить зону удаления или пересчитать слот вставки.
+	boundsBefore := len(p.bounds)
+	ev := fairy.DragEvent{Phase: fairy.DragStart, X: ic.x + ic.w - 2, Y: ic.y + 2}
+	if !d.startDrag(1, ev) {
+		t.Fatal("startDrag не начался")
+	}
+	if len(p.bounds) != boundsBefore {
+		t.Fatal("окно изменило размер при начале перетаскивания")
+	}
+	if d.drag.overRemove {
+		t.Fatal("захват иконки в панели сразу включил удаление")
+	}
+	if d.drag.target != 1 {
+		t.Fatalf("позиция вставки при захвате = %d, хотели 1", d.drag.target)
+	}
+	ox2, oy2 := d.appliedOrigin()
+	drag := d.layout()
+	if diff := absF((oy2 + drag.barY) - (oy + normal.barY)); diff > 0.01 {
+		t.Errorf("верх панели прыгнул на %v", diff)
+	}
+	if diff := absF(drag.barH - normal.barH); diff > 0.01 {
+		t.Errorf("высота панели прыгнула на %v", diff)
+	}
+	if diff := absF((ox2 + drag.barX) - (ox + normal.barX)); diff > 0.01 {
+		t.Errorf("панель прыгнула по X на %v", diff)
+	}
+	for j := range normal.icons {
+		if j == 1 {
+			continue
+		}
+		if diff := absF((oy2 + drag.icons[j].y) - (oy + normal.icons[j].y)); diff > 0.01 {
+			t.Errorf("иконка %d прыгнула по Y на %v", j, diff)
+		}
+		if diff := absF((ox2 + drag.icons[j].x) - (ox + normal.icons[j].x)); diff > 0.01 {
+			t.Errorf("иконка %d прыгнула по X на %v", j, diff)
+		}
+	}
+	for range 5 {
+		d.stepDrag(1.0 / 60)
+	}
+	_, oy3 := d.appliedOrigin()
+	after := d.layout()
+	for j := range normal.icons {
+		if j == 1 {
+			continue
+		}
+		if diff := absF((oy3 + after.icons[j].y) - (oy + normal.icons[j].y)); diff > 0.01 {
+			t.Errorf("иконка %d сдвинулась после захвата на %v", j, diff)
+		}
+	}
+}
+
+func TestDragStartWhileSlidingKeepsPlace(t *testing.T) {
+	d, _, _ := newTestDock(t, 3, 300)
+	d.shown.Store(true)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{0.85})
+	d.applyBoundsNow()
+	ox, oy := d.appliedOrigin()
+	normal := d.layout()
+	ic := normal.icons[1]
+	if !d.startDrag(1, fairy.DragEvent{Phase: fairy.DragStart, X: ic.x + ic.w/2, Y: ic.y + ic.h/2}) {
+		t.Fatal("startDrag не начался")
+	}
+	ox2, oy2 := d.appliedOrigin()
+	drag := d.layout()
+	if diff := absF((ox2 + drag.barX) - (ox + normal.barX)); diff > 0.6 {
+		t.Errorf("панель прыгнула при захвате во время выезда на %v", diff)
+	}
+	if diff := absF((oy2 + drag.barY) - (oy + normal.barY)); diff > 0.01 {
+		t.Errorf("верх панели прыгнул при захвате во время выезда на %v", diff)
+	}
+	for j := range normal.icons {
+		if j == 1 {
+			continue
+		}
+		if diff := absF((ox2 + drag.icons[j].x) - (ox + normal.icons[j].x)); diff > 0.6 {
+			t.Errorf("иконка %d прыгнула по X на %v", j, diff)
+		}
+		if diff := absF((oy2 + drag.icons[j].y) - (oy + normal.icons[j].y)); diff > 0.01 {
+			t.Errorf("иконка %d прыгнула по Y на %v", j, diff)
+		}
+	}
+}
+
+func TestDragZoomFollowsDraggedIcon(t *testing.T) {
+	d, _, p := newTestDock(t, 5, 300)
+	d.shown.Store(true)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	m := d.metrics()
+	restTop, _ := restLayout(m)
+	d.cursorX, d.cursorY = 20, restTop+m.pad+1.5*m.base
+	p.x, p.y = 20, int(d.cursorY)
+	d.applyBoundsNow()
+	for range 120 {
+		d.stepHover()
+		d.stepSizes(1.0 / 60)
+	}
+	lay := d.layout()
+	ic := lay.icons[1]
+	if !d.startDrag(1, fairy.DragEvent{Phase: fairy.DragStart, X: ic.x + ic.w/2, Y: ic.y + ic.h/2}) {
+		t.Fatal("startDrag не начался")
+	}
+	// Ведём иконку вниз, к четвёртому слоту.
+	moveY := restTop + m.pad + 3.5*m.base + d.drag.offY
+	p.x, p.y = int(ic.x+ic.w/2), int(moveY)
+	d.onIconDrag(1, fairy.DragEvent{Phase: fairy.DragMove, X: ic.x + ic.w/2, Y: moveY})
+	for range 120 {
+		d.updateDragZoom()
+		d.stepSizes(1.0 / 60)
+		d.stepDrag(1.0 / 60)
+	}
+	if got := d.items.slots[3].target; got < m.base+30 {
+		t.Errorf("иконка рядом с перетаскиваемой не увеличилась: target = %v", got)
+	}
+	if got := d.items.slots[0].target; got > m.base+1 {
+		t.Errorf("далёкая иконка не уменьшилась: target = %v", got)
+	}
+	if got := d.items.slots[1].target; got != d.drag.size {
+		t.Errorf("размер перетаскиваемой иконки изменился: target = %v, захват %v", got, d.drag.size)
+	}
+}
+
+func TestDragRemoveUsesIconCenter(t *testing.T) {
+	d, _, p := newTestDock(t, 3, 300)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	d.applyBoundsNow()
+	lay := d.layout()
+	ic := lay.icons[1]
+	if !d.startDrag(1, fairy.DragEvent{Phase: fairy.DragStart, X: ic.x + ic.w - 2, Y: ic.y + ic.h/2}) {
+		t.Fatal("startDrag не начался")
+	}
+	// Курсор правее порога удаления, но центр иконки ещё на панели.
+	p.x, p.y = int(d.drag.x+40), int(d.drag.y)
+	d.onIconDrag(1, fairy.DragEvent{Phase: fairy.DragMove, X: d.drag.x + 40, Y: d.drag.y})
+	if d.drag.overRemove {
+		t.Fatal("удаление включилось, пока центр иконки на панели")
+	}
+}
+
+func TestFileDragPreviewAndDrop(t *testing.T) {
+	d, _, p := newTestDock(t, 3, 300)
+	d.cfgPath = filepath.Join(t.TempDir(), "config.json")
+	d.shown.Store(true)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	d.applyBoundsNow()
+	m := d.metrics()
+	restTop, _ := restLayout(m)
+	d.cursorX, d.cursorY = 20, restTop+m.pad+1.5*m.base
+	p.x, p.y = 20, int(d.cursorY)
+	before := d.layout()
+	_, oyBefore := d.appliedOrigin()
+
+	// Файлы входят в окно: на первом кадре раскладка не меняется.
+	d.syncFileDrag(true, 1)
+	if !d.file.preview || !d.file.active {
+		t.Fatal("предпросмотр вставки не включился")
+	}
+	first := d.layout()
+	if diff := absF(first.barH - before.barH); diff > 0.01 {
+		t.Errorf("высота панели прыгнула при входе файлов: %v", diff)
+	}
+	if diff := absF(first.barY - before.barY); diff > 0.01 {
+		t.Errorf("верх панели прыгнул при входе файлов: %v", diff)
+	}
+	for range 90 {
+		d.stepFilePreview(1.0 / 60)
+	}
+	if diff := absF(d.file.gap - m.base); diff > 1 {
+		t.Fatalf("промежуток не раскрылся: %v (хотели %v)", d.file.gap, m.base)
+	}
+	if d.file.target != 1 {
+		t.Fatalf("позиция вставки = %d, хотели 1", d.file.target)
+	}
+	preview := d.layout()
+	previewTop := oyBefore + preview.barY
+	previewIcons := make([]float32, len(preview.icons))
+	for i, ic := range preview.icons {
+		previewIcons[i] = oyBefore + ic.y
+	}
+	if preview.barH <= before.barH {
+		t.Errorf("панель не выросла под промежуток: %v -> %v", before.barH, preview.barH)
+	}
+
+	d.onFileDrop(fairy.FileDrop{
+		Paths: []string{`C:\newfile.txt`},
+		X:     20,
+		Y:     d.cursorY - oyBefore,
+	})
+	if len(d.items.slots) != 4 || d.items.slots[1].item.Path != `C:\newfile.txt` {
+		t.Fatalf("новый элемент не вставлен на позицию 1: %+v", d.items.slots)
+	}
+	if d.file.preview || d.file.active {
+		t.Error("предпросмотр не сброшен после добавления")
+	}
+	_, oyAfter := d.appliedOrigin()
+	after := d.layout()
+	if diff := absF((oyAfter + after.barY) - previewTop); diff > 0.01 {
+		t.Errorf("верх панели прыгнул после добавления на %v", diff)
+	}
+	if diff := absF(after.barH - preview.barH); diff > 0.01 {
+		t.Errorf("высота панели прыгнула после добавления на %v", diff)
+	}
+	// Старые иконки остались на своих местах, новая — в промежутке.
+	mapping := map[int]int{0: 0, 2: 1, 3: 2}
+	for afterIdx, previewIdx := range mapping {
+		if diff := absF((oyAfter + after.icons[afterIdx].y) - previewIcons[previewIdx]); diff > 0.01 {
+			t.Errorf("иконка %d прыгнула на %v", afterIdx, diff)
+		}
+	}
+}
+
+func TestDragOverlayShownAndHidden(t *testing.T) {
+	d, _, p := newTestDock(t, 2, 300)
+	ov := &fakeWindow{scale: 1}
+	d.overlay.win = ov
+	d.shown.Store(true)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	d.applyBoundsNow()
+	m := d.metrics()
+	d.overlay.w, d.overlay.h = d.overlaySize(m)
+	ox, oy := d.appliedOrigin()
+	lay := d.layout()
+	ic := lay.icons[0]
+	p.x, p.y = 20, int(ic.y+ic.h/2)
+	if !d.startDrag(0, fairy.DragEvent{Phase: fairy.DragStart, X: ic.x + ic.w/2, Y: ic.y + ic.h/2}) {
+		t.Fatal("startDrag не начался")
+	}
+	scene := d.overlayScene(m)
+	if scene.icon == nil {
+		t.Fatal("в оверлее нет перетаскиваемой иконки")
+	}
+	if diff := absF(scene.icon.x + scene.icon.w/2 - (ox + ic.x + ic.w/2)); diff > 0.01 {
+		t.Errorf("иконка в оверлее прыгнула по X на %v", diff)
+	}
+	if diff := absF(scene.icon.y + scene.icon.h/2 - (oy + ic.y + ic.h/2)); diff > 0.01 {
+		t.Errorf("иконка в оверлее прыгнула по Y на %v", diff)
+	}
+	if scene.icon.w != ic.w {
+		t.Errorf("размер иконки в оверлее %v, был %v", scene.icon.w, ic.w)
+	}
+	// Кадр строится за экраном, после чего окно переносится на экран.
+	if d.OverlayView(nil) == nil {
+		t.Fatal("View оверлея пуст")
+	}
+	ov.runPosted()
+	if !d.overlay.on || ov.updates == 0 {
+		t.Fatalf("окно перетаскивания не показано: on=%v updates=%d", d.overlay.on, ov.updates)
+	}
+	// Пока иконка перетаскивается, основной док остаётся компактным.
+	mainLay := d.layout()
+	if mainLay.winW >= 900 || mainLay.winH >= 900 {
+		t.Errorf("основное окно неожиданно большое: %vx%v", mainLay.winW, mainLay.winH)
+	}
+	d.onIconDrag(0, fairy.DragEvent{Phase: fairy.DragEnd, Canceled: true})
+	if d.overlay.on {
+		t.Error("после отмены перетаскивания оверлей не скрыт")
+	}
+}
+
+func TestAcceptDroppedFiles(t *testing.T) {
+	if acceptDroppedFiles(nil) {
+		t.Error("пустой список файлов должен отклоняться")
+	}
+	if !acceptDroppedFiles([]string{`C:\a.txt`, `C:\b.png`, `C:\c.mp4`, `C:\folder`}) {
+		t.Error("файлы любых типов должны приниматься")
+	}
 }
 
 func TestLaunchStartsBounce(t *testing.T) {

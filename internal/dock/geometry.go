@@ -21,6 +21,7 @@ const (
 
 	bounceDuration  = 1.0  // длительность прыжка иконки после клика, секунды
 	bounceAmplitude = 22.0 // на сколько логических px иконка отпрыгивает от панели
+	ghostDuration   = 0.45 // длительность рассыпания иконки при удалении, секунды
 )
 
 // bounceOffset возвращает горизонтальное смещение иконки при прыжке после
@@ -65,7 +66,9 @@ func verticalOverflowMargin(m metrics) float32 {
 	if m.n == 0 {
 		return 0
 	}
-	return m.zoom - m.base + 2*m.pad
+	// Запас рассчитан и на перетаскивание: промежуток под иконку и
+	// увеличение соседей дают до 1.5*(zoom-base) прироста с каждой стороны.
+	return 1.5*(m.zoom-m.base) + 2*m.pad
 }
 
 // zoomTarget возвращает целевой размер иконки index, когда курсор находится
@@ -97,6 +100,48 @@ type flowResult struct {
 	barW    float32   // ширина, нужная под самую большую иконку с отступами
 	barH    float32   // высота подложки (сумма размеров иконок и отступы)
 	relTops []float32 // верх каждой иконки относительно верха подложки
+}
+
+// flowGap раскладывает иконки по размерам sizes с промежутком gap высотой
+// gap перед позицией target (rank среди иконок без skip; skip < 0 — без
+// пропуска). Возвращает верх и высоту подложки и Y иконок в координатах
+// рабочей области.
+func flowGap(m metrics, restTop, restBottom float32, sizes []float32, gap float32, target, skip int) (barTop, barH float32, ys []float32) {
+	n := len(sizes)
+	ys = make([]float32, n)
+	if n == 0 {
+		side := m.base + 2*m.pad
+		panelH := max(gap+2*m.pad, side)
+		center := (restTop + restBottom) / 2
+		return center - panelH/2, panelH, ys
+	}
+	total := gap
+	for j, sz := range sizes {
+		if j != skip {
+			total += sz
+		}
+	}
+	panelH := max(total+2*m.pad, m.base+2*m.pad)
+	center := (restTop + restBottom) / 2
+	barTop = center - panelH/2
+	barH = panelH
+
+	pos := m.pad
+	rank := 0
+	gapInserted := false
+	for j, sz := range sizes {
+		if j == skip {
+			continue
+		}
+		if !gapInserted && rank == target {
+			pos += gap
+			gapInserted = true
+		}
+		ys[j] = barTop + pos
+		pos += sz
+		rank++
+	}
+	return barTop, barH, ys
 }
 
 // flowLayout раскладывает иконки по текущим размерам sizes внутри панели.
@@ -195,4 +240,30 @@ func dropIndex(y, iconTop, base float32, n int) int {
 // максимального с небольшим запасом на упругий перелёт пружины.
 func clampSize(v, base, zoom float32) float32 {
 	return min(max(v, base), zoom*1.25)
+}
+
+// approach экспоненциально приближает cur к target за шаг с коэффициентом k.
+// Сообщает, изменилось ли значение (с точностью до 0.05).
+func approach(cur, target, k float32) (float32, bool) {
+	diff := target - cur
+	if math.Abs(float64(diff)) <= 0.05 {
+		return target, cur != target
+	}
+	return cur + diff*k, true
+}
+
+// smoothPositions приближает координаты dst к target, пропуская индекс skip
+// (skip < 0 — без пропуска). Сообщает, были ли изменения.
+func smoothPositions(dst, target []float32, skip int, k float32) bool {
+	changed := false
+	for j := range dst {
+		if j == skip || j >= len(target) {
+			continue
+		}
+		if v, ch := approach(dst[j], target[j], k); ch {
+			dst[j] = v
+			changed = true
+		}
+	}
+	return changed
 }

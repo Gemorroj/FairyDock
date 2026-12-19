@@ -17,6 +17,7 @@ import (
 var (
 	user32   = windows.NewLazySystemDLL("user32.dll")
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
 
 	procSetLastError        = kernel32.NewProc("SetLastError")
 	procEmptyWorkingSet     = kernel32.NewProc("K32EmptyWorkingSet")
@@ -27,9 +28,11 @@ var (
 	procMonitorFromPoint    = user32.NewProc("MonitorFromPoint")
 	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
 	procShowWindow          = user32.NewProc("ShowWindow")
+	procUpdateWindow        = user32.NewProc("UpdateWindow")
 	procMessageBox          = user32.NewProc("MessageBoxW")
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
 	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procDwmFlush            = dwmapi.NewProc("DwmFlush")
 )
 
 // Индексы GetWindowLongPtrW: отрицательные константы как uintptr.
@@ -56,6 +59,7 @@ const (
 	swpNoSize       = 0x0001
 	swpNoActivate   = 0x0010
 	swpFrameChanged = 0x0020
+	swpShowWindow   = 0x0040
 
 	// hwndTopmost — псевдоним HWND_TOPMOST (-1).
 	hwndTopmost = ^uintptr(0)
@@ -179,6 +183,23 @@ func SetClientRect(hwnd uintptr, x, y, w, h int) error {
 // ShowNoActivate показывает окно, не забирая фокус у активного приложения.
 func ShowNoActivate(hwnd uintptr) {
 	procShowWindow.Call(hwnd, swShowNoActivate)
+}
+
+// ShowTopmostNoActivate показывает окно поверх всех остальных окон, не
+// забирая фокус. Нужно для окна перетаскивания: оно должно быть выше дока.
+func ShowTopmostNoActivate(hwnd uintptr) {
+	procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0,
+		swpNoMove|swpNoSize|swpNoActivate|swpShowWindow)
+}
+
+// UpdateWindow немедленно перерисовывает окно, не дожидаясь очереди сообщений.
+func UpdateWindow(hwnd uintptr) {
+	procUpdateWindow.Call(hwnd)
+}
+
+// DwmFlush ждёт завершения ближайшей композиции рабочего стола.
+func DwmFlush() {
+	procDwmFlush.Call()
 }
 
 // ShellOpen открывает файл или ярлык так же, как двойной щелчок в проводнике:
