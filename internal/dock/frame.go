@@ -59,7 +59,7 @@ func (d *Dock) ensureTicker() {
 // wake перезапускает тик после простоя, когда курсор сдвинулся. UI-поток.
 func (d *Dock) wake() {
 	d.wakePending.Store(false)
-	if d.menuOpen || !d.shown.Load() || d.ticking.Load() {
+	if d.modalOpen || !d.shown.Load() || d.ticking.Load() {
 		return
 	}
 	d.ensureTicker()
@@ -118,14 +118,22 @@ func (d *Dock) idle() bool {
 			return false
 		}
 	}
-	return d.hideTimer == 0 && d.insideBar(d.layout())
+	if d.hideTimer != 0 {
+		return false
+	}
+	// Закреплённый док не прячется, поэтому курсор может быть вне панели —
+	// кадры не нужны, пока он не сдвинется.
+	if d.pinned {
+		return true
+	}
+	return d.insideBar(d.layout())
 }
 
 // frameTick — сердце анимации: fairy вызывает его перед каждым кадром. dt —
 // секунды с предыдущего кадра (0 на первом кадре после простоя). Возвращает
 // true, пока тик нужен; когда всё успокоилось, останавливается (idle).
 func (d *Dock) frameTick(dt float32) bool {
-	if d.menuOpen {
+	if d.modalOpen {
 		// Открыто меню или окно «О программе»: не двигаем окно и не меняем
 		// вид, иначе SetWindowPos поднимет док над меню. Тик возобновит popup.
 		d.ticking.Store(false)
@@ -281,10 +289,17 @@ func (d *Dock) slideSettled() bool {
 	return !d.slide.Moving() && d.slide.Current()[0] == d.slideTarget
 }
 
+// keepShown сообщает, что док нельзя прятать по таймеру автоскрытия:
+// он закреплён на виду или в нём идёт перетаскивание, предпросмотр файлов
+// либо рассыпание иконки.
+func (d *Dock) keepShown() bool {
+	return d.pinned || d.modalOpen || d.drag != nil || d.file.active || d.ghost != nil
+}
+
 // stepAutoHide прячет док, когда курсор ушёл с панели и выдержана задержка.
 // Возвращает true, если в этом кадре началось скрытие.
 func (d *Dock) stepAutoHide(dt float32) bool {
-	if d.drag != nil || d.menuOpen || d.file.active || d.ghost != nil || d.slideTarget == 0 {
+	if d.slideTarget == 0 || d.keepShown() {
 		d.hideTimer = 0
 		return false
 	}

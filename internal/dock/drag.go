@@ -96,13 +96,8 @@ func (d *Dock) startDrag(idx int, ev fairy.DragEvent) bool {
 	d.drag = dr
 	d.dragMoved = false
 	d.hoverIdx = -1
-	d.hideTimer = 0
-	if d.slideTarget <= 0 {
-		d.slideTarget = 1
-		d.slide.Step([4]float32{1}, slideMotion, 0)
-	}
+	d.reveal()
 	d.updateDragTarget()
-	d.ensureTicker()
 	d.applyBoundsNow()
 	d.showOverlay()
 	d.w.Update()

@@ -93,7 +93,8 @@ type Dock struct {
 	slideTarget float32 // 1 — док показан, 0 — спрятан
 	slide       *motion.Track
 	hideTimer   float32 // сколько секунд курсор вне панели
-	menuOpen    bool    // открыто контекстное меню — не прячемся
+	modalOpen   bool    // открыт нативный модальный цикл: кадры стоят, чтобы док не перекрыл меню
+	pinned      bool    // док закреплён на виду (открыто окно настроек)
 
 	file fileDropState // предпросмотр вставки файлов из проводника
 
@@ -139,22 +140,44 @@ func (d *Dock) SetSettings(w *fairy.Window) {
 	d.settings = w
 }
 
-// showSettings открывает окно настроек панели.
+// pinShown закрепляет док на виду и показывает его: пока закрепление не
+// снято, таймер автоскрытия не запускается.
+func (d *Dock) pinShown() {
+	d.pinned = true
+	d.reveal()
+}
+
+// releasePinned снимает закрепление и возобновляет отсчёт автоскрытия.
+func (d *Dock) releasePinned() {
+	if !d.pinned {
+		return
+	}
+	d.pinned = false
+	d.hideTimer = 0
+	if d.shown.Load() {
+		d.ensureTicker()
+	}
+}
+
+// showSettings открывает окно настроек панели и закрепляет док на виду.
 func (d *Dock) showSettings() {
 	if d.settings == nil {
 		return
 	}
+	d.pinShown()
 	d.settings.Show()
 	d.settings.Update()
 }
 
-// CloseSettings сохраняет настройки и скрывает окно настроек. Вызывать на
-// UI-потоке (в том числе из OnClose окна настроек).
+// CloseSettings сохраняет настройки, скрывает окно настроек и снимает
+// закрепление дока. Вызывать на UI-потоке (в том числе из OnClose окна
+// настроек).
 func (d *Dock) CloseSettings() {
 	d.saveConfig()
 	if d.settings != nil {
 		d.settings.Hide()
 	}
+	d.releasePinned()
 }
 
 // newDock создаёт Dock с явными зависимостями; используется в тестах с
@@ -282,12 +305,12 @@ func (d *Dock) showAbout() {
 // поэтому перед показом временно делаем окно активным, а после — возвращаем
 // фокус прежнему окну, если пользователь не переключился сам.
 func (d *Dock) popup(pe fairy.PointerEvent, items []fairy.MenuItem) {
-	d.menuOpen = true
+	d.modalOpen = true
 	hwnd := d.w.HWND()
 	prev := d.pf.ForegroundWindow()
 	d.pf.SetForegroundWindow(hwnd)
 	defer func() {
-		d.menuOpen = false
+		d.modalOpen = false
 		d.hideTimer = 0
 		if d.pf.ForegroundWindow() == hwnd && prev != 0 && prev != hwnd {
 			d.pf.SetForegroundWindow(prev)

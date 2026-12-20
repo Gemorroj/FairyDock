@@ -617,6 +617,56 @@ func TestSettingsMenuAndApply(t *testing.T) {
 	}
 }
 
+func TestSettingsKeepsDockVisible(t *testing.T) {
+	d, w, p := newTestDock(t, 2, 0)
+	d.cfgPath = filepath.Join(t.TempDir(), "config.json")
+	sw := &fakeWindow{scale: 1}
+	d.settings = sw
+	d.shown.Store(true)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	d.applyBoundsNow()
+	// Курсор ушёл в окно настроек, то есть вне панели.
+	p.x, p.y = 500, 500
+
+	d.showSettings()
+	if !d.pinned {
+		t.Fatal("док не закреплён при открытии настроек")
+	}
+	if !d.shown.Load() || d.slideTarget != 1 {
+		t.Fatalf("после открытия настроек док не на виду: shown=%v target=%v", d.shown.Load(), d.slideTarget)
+	}
+	// Даже спустя много кадров вне панели док не должен уезжать.
+	for i := 0; i < 120; i++ {
+		w.runPosted()
+		if !d.frameTick(0.02) {
+			d.ticking.Store(false)
+			break
+		}
+	}
+	if !d.shown.Load() || d.slideTarget != 1 || d.slide.Current()[0] != 1 {
+		t.Fatalf("при открытых настройках док спрятался: shown=%v target=%v slide=%v",
+			d.shown.Load(), d.slideTarget, d.slide.Current()[0])
+	}
+
+	// После закрытия настроек автоскрытие снова работает.
+	d.CloseSettings()
+	if d.pinned || sw.hides != 1 {
+		t.Fatalf("окно настроек не закрыто: pinned=%v hides=%d", d.pinned, sw.hides)
+	}
+	for i := 0; i < 200 && d.shown.Load(); i++ {
+		if !d.frameTick(0.02) {
+			d.ticking.Store(false)
+			break
+		}
+		w.runPosted()
+	}
+	w.runPosted()
+	if d.shown.Load() {
+		t.Fatal("после закрытия настроек док не спрятался")
+	}
+}
+
 func TestAcceptDroppedFiles(t *testing.T) {
 	if acceptDroppedFiles(nil) {
 		t.Error("пустой список файлов должен отклоняться")
