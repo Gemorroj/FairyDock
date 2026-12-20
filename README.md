@@ -19,11 +19,12 @@ go vet ./...
 
 ```json
 {
-  "iconSize": 48,
-  "zoomSize": 112,
+  "iconSize": 64,
+  "zoomSize": 120,
   "zoomWidth": 1.5,
-  "zoomDurationMs": 150,
+  "zoomDurationMs": 50,
   "padding": 8,
+  "spacing": 4,
   "hideDelayMs": 300,
   "theme": "dark",
   "autostart": false,

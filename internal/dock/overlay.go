@@ -32,7 +32,7 @@ type overlayScene struct {
 // запас для разлетающихся при удалении осколков.
 func (d *Dock) overlaySize(m metrics) (float32, float32) {
 	const shardSpread = 90.0
-	iconMax := max(m.zoom, m.base) * 1.25
+	iconMax := max(m.zoom, m.base)
 	w := max(
 		iconMax+labelGap+labelMaxW+labelRight+2*m.pad,
 		iconMax+2*shardSpread+2*m.pad,

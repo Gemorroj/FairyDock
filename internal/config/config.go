@@ -49,13 +49,14 @@ type Config struct {
 	IconSize float32 `json:"iconSize"`
 	// ZoomSize — максимальный размер иконки под курсором в логических пикселях.
 	ZoomSize float32 `json:"zoomSize"`
-	// ZoomWidth — радиус зоны увеличения в шагах иконок (0.5–1.5). При 1.5
-	// одновременно увеличиваются не более трёх иконок.
+	// ZoomWidth — радиус зоны увеличения в шагах иконок (0.5–3).
 	ZoomWidth float32 `json:"zoomWidth"`
 	// ZoomDurationMs — длительность анимации увеличения в миллисекундах.
 	ZoomDurationMs int `json:"zoomDurationMs"`
 	// Padding — отступ иконок от краёв панели в логических пикселях.
 	Padding float32 `json:"padding"`
+	// Spacing — промежуток между иконками в покое в логических пикселях.
+	Spacing float32 `json:"spacing"`
 	// HideDelayMs — задержка перед скрытием после ухода курсора, миллисекунды.
 	// 0 — прятать сразу.
 	HideDelayMs int `json:"hideDelayMs"`
@@ -67,16 +68,17 @@ type Config struct {
 	Items []Item `json:"items"`
 }
 
-// Default возвращает настройки по умолчанию: иконки 48–112 px, зона
-// увеличения 2.
+// Default возвращает настройки по умолчанию: иконки 64–120 px, промежуток
+// между иконками 4 px, зона увеличения 1.5, анимация 50 мс.
 func Default() *Config {
 	return &Config{
 		Version:        Version,
-		IconSize:       48,
-		ZoomSize:       112,
+		IconSize:       64,
+		ZoomSize:       120,
 		ZoomWidth:      1.5,
-		ZoomDurationMs: 150,
+		ZoomDurationMs: 50,
 		Padding:        8,
+		Spacing:        4,
 		HideDelayMs:    300,
 		Theme:          ThemeDark,
 		Items:          []Item{},
@@ -89,9 +91,10 @@ func (c *Config) Normalize() {
 	c.Version = Version
 	c.IconSize = clamp(c.IconSize, 16, 256)
 	c.ZoomSize = clamp(c.ZoomSize, 16, 256)
-	c.ZoomWidth = clamp(c.ZoomWidth, 0.5, 1.5)
+	c.ZoomWidth = clamp(c.ZoomWidth, 0.5, 3)
 	c.ZoomDurationMs = clampInt(c.ZoomDurationMs, 30, 2000)
 	c.Padding = clamp(c.Padding, 0, 32)
+	c.Spacing = clamp(c.Spacing, 0, 32)
 	c.HideDelayMs = clampInt(c.HideDelayMs, 0, 5000)
 	if c.Theme != ThemeLight {
 		c.Theme = ThemeDark

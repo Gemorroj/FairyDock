@@ -59,7 +59,7 @@ func (d *Dock) SettingsView(cx *fairy.Cx) *fairy.El {
 				d.applySettings()
 			})),
 		row("Зона увеличения", fmt.Sprintf("%.1f", d.cfg.ZoomWidth),
-			kit.Slider(float64(d.cfg.ZoomWidth), 0.5, 1.5, 0.1, func(v float64) {
+			kit.Slider(float64(d.cfg.ZoomWidth), 0.5, 3.0, 0.1, func(v float64) {
 				d.cfg.ZoomWidth = float32(v)
 				d.applySettings()
 			})),
@@ -71,6 +71,11 @@ func (d *Dock) SettingsView(cx *fairy.Cx) *fairy.El {
 		row("Отступ от краёв", fmt.Sprintf("%.0f px", d.cfg.Padding),
 			kit.Slider(float64(d.cfg.Padding), 0, 32, 1, func(v float64) {
 				d.cfg.Padding = float32(v)
+				d.applySettings()
+			})),
+		row("Интервал между иконками", fmt.Sprintf("%.0f px", d.cfg.Spacing),
+			kit.Slider(float64(d.cfg.Spacing), 0, 32, 1, func(v float64) {
+				d.cfg.Spacing = float32(v)
 				d.applySettings()
 			})),
 		row("Задержка скрытия", fmt.Sprintf("%d мс", d.cfg.HideDelayMs),
@@ -164,6 +169,7 @@ func (d *Dock) resetSettings() {
 	d.cfg.ZoomWidth = def.ZoomWidth
 	d.cfg.ZoomDurationMs = def.ZoomDurationMs
 	d.cfg.Padding = def.Padding
+	d.cfg.Spacing = def.Spacing
 	d.cfg.HideDelayMs = def.HideDelayMs
 	d.cfg.Theme = def.Theme
 	d.applySettings()

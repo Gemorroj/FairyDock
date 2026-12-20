@@ -227,15 +227,31 @@ func (d *Dock) stepHover() bool {
 	d.hoverIdx = hover
 
 	if zoom {
-		for i, s := range d.items.slots {
-			s.target = zoomTarget(m, restTop, d.cursorY, i)
-		}
+		d.applyZoomTargets(m, restTop, d.cursorY, -1, 0)
 	} else {
 		for _, s := range d.items.slots {
 			s.target = m.base
 		}
 	}
 	return oldHover != d.hoverIdx
+}
+
+// applyZoomTargets задаёт целевые размеры иконок по курсору. keepIdx >= 0
+// сохраняет размер этой иконки (перетаскиваемая иконка).
+func (d *Dock) applyZoomTargets(m metrics, restTop, cursorY float32, keepIdx int, keepSize float32) {
+	n := len(d.items.slots)
+	if cap(d.zoomBuf) < n {
+		d.zoomBuf = make([]float32, n)
+	}
+	d.zoomBuf = d.zoomBuf[:n]
+	zoomTargets(m, restTop, cursorY, d.zoomBuf)
+	for i, s := range d.items.slots {
+		if i == keepIdx {
+			s.target = keepSize
+			continue
+		}
+		s.target = d.zoomBuf[i]
+	}
 }
 
 // stepSizes продвигает пружины размеров иконок к целевым размерам.
@@ -366,6 +382,16 @@ func (d *Dock) appliedOrigin() (ox, oy float32) {
 	return float32(d.winX-d.work.Left) / d.scale, float32(d.winY-d.work.Top) / d.scale
 }
 
+// alignedTop выравнивает логическую координату по физическому пикселю тем
+// же округлением, что и desiredBounds, чтобы локальные координаты совпали
+// с appliedOrigin.
+func (d *Dock) alignedTop(y float32) float32 {
+	if d.scale <= 0 {
+		return y
+	}
+	return float32(math.Round(float64(y)*float64(d.scale))) / d.scale
+}
+
 // insideBar сообщает, находится ли курсор над подложкой панели или над одной
 // из иконок (в том числе увеличенной и выступающей за подложку).
 func (d *Dock) insideBar(lay layout) bool {
@@ -385,11 +411,18 @@ func (d *Dock) insideBar(lay layout) bool {
 }
 
 // iconAt возвращает индекс элемента под точкой (lx, ly) окна или -1.
+// Иконки в потоке не перекрываются по вертикали; левая граница зоны
+// наведения остаётся у панели, даже если увеличенная иконка выехала вправо.
 func (d *Dock) iconAt(lay layout, lx, ly float32) int {
+	if len(lay.icons) == 0 {
+		return -1
+	}
+	m := d.metrics()
 	for _, ic := range lay.icons {
-		if lx >= ic.x && lx <= ic.x+ic.w && ly >= ic.y && ly <= ic.y+ic.h {
-			return ic.slot
+		if lx < m.pad || lx > ic.x+ic.w || ly < ic.y || ly > ic.y+ic.h {
+			continue
 		}
+		return ic.slot
 	}
 	return -1
 }

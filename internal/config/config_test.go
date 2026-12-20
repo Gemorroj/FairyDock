@@ -30,7 +30,7 @@ func TestDefaultIsValid(t *testing.T) {
 	if c.Version != Version {
 		t.Errorf("Version = %d, хотели %d", c.Version, Version)
 	}
-	if c.IconSize != 48 || c.ZoomSize != 112 || c.ZoomWidth != 1.5 || c.Theme != ThemeDark || c.Autostart {
+	if c.IconSize != 64 || c.ZoomSize != 120 || c.ZoomWidth != 1.5 || c.ZoomDurationMs != 50 || c.Padding != 8 || c.Spacing != 4 || c.Theme != ThemeDark || c.Autostart {
 		t.Errorf("неожиданные значения по умолчанию: %+v", c)
 	}
 	if c.Items == nil || len(c.Items) != 0 {
@@ -44,7 +44,7 @@ func TestLoadCreatesDefaultFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(c.Items) != 0 || c.IconSize != 48 {
+	if len(c.Items) != 0 || c.IconSize != 64 {
 		t.Errorf("получены не настройки по умолчанию: %+v", c)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -66,7 +66,7 @@ func TestLoadKeepsDefaultsForMissingFields(t *testing.T) {
 	if c.IconSize != 64 {
 		t.Errorf("IconSize = %v, хотели 64", c.IconSize)
 	}
-	if c.ZoomSize != 112 || c.Padding != 8 || c.HideDelayMs != 300 || c.Version != Version {
+	if c.ZoomSize != 120 || c.ZoomWidth != 1.5 || c.ZoomDurationMs != 50 || c.Padding != 8 || c.Spacing != 4 || c.HideDelayMs != 300 || c.Version != Version {
 		t.Errorf("поля по умолчанию не применились: %+v", c)
 	}
 	if len(c.Items) != 1 || c.Items[0].Path != `C:\Apps\Test.exe` {
@@ -78,7 +78,7 @@ func TestLoadNormalizesAndDeduplicates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	data := `{
 		"iconSize": 1, "zoomSize": 5, "zoomWidth": 99, "zoomDurationMs": 1,
-		"padding": 100, "hideDelayMs": -5, "theme": "neon",
+		"padding": 100, "spacing": 100, "hideDelayMs": -5, "theme": "neon",
 		"items": [
 			{"path": "C:\\Apps\\A.exe"},
 			{"path": "c:\\apps\\a.EXE"},
@@ -94,7 +94,7 @@ func TestLoadNormalizesAndDeduplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.IconSize != 16 || c.ZoomSize != 16 || c.ZoomWidth != 1.5 || c.ZoomDurationMs != 30 || c.Padding != 32 || c.HideDelayMs != 0 || c.Theme != ThemeDark {
+	if c.IconSize != 16 || c.ZoomSize != 16 || c.ZoomWidth != 3 || c.ZoomDurationMs != 30 || c.Padding != 32 || c.Spacing != 32 || c.HideDelayMs != 0 || c.Theme != ThemeDark {
 		t.Errorf("значения не приведены к допустимым: %+v", c)
 	}
 	if len(c.Items) != 4 {

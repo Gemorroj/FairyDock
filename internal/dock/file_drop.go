@@ -93,10 +93,10 @@ func (d *Dock) stepFilePreview(dt float32) bool {
 		}
 	}
 	m := d.metrics()
-	restTop, restBottom := restLayout(m)
+	restTop, _ := restLayout(m)
 	targetGap := float32(0)
 	if d.file.active {
-		targetGap = float32(max(d.file.count, 1)) * m.base
+		targetGap = float32(max(d.file.count, 1)) * m.pitch()
 	}
 	k := 1 - float32(math.Exp(-float64(dt)/0.055))
 	if v, ch := approach(d.file.gap, targetGap, k); ch {
@@ -105,7 +105,7 @@ func (d *Dock) stepFilePreview(dt float32) bool {
 	}
 	n := len(d.items.slots)
 	sizes, _ := d.slotSizes(m)
-	_, _, targetYs := flowGap(m, restTop, restBottom, sizes, d.file.gap, d.file.target, -1)
+	targetYs := arrangeIcons(m, restTop, sizes, d.file.gap, d.file.target, -1).tops
 	if len(d.file.ys) != n {
 		d.file.ys = append([]float32(nil), targetYs...)
 		changed = true
@@ -132,7 +132,7 @@ func (d *Dock) onFileDrop(drop fairy.FileDrop) {
 	restTop, _ := restLayout(m)
 	_, oy := d.appliedOrigin()
 	workY := oy + drop.Y
-	at := dropIndex(workY, restTop+m.pad, m.base, len(d.items.slots))
+	at := dropIndex(workY, restContentTop(m, restTop), m.base, m.spacing, len(d.items.slots))
 	if d.file.preview && len(d.file.ys) == len(d.items.slots) {
 		if _, y, ok := d.cursorWork(); ok {
 			workY = y

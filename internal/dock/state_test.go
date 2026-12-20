@@ -206,7 +206,7 @@ func TestStepHoverKeepsZoomAndHidesLabelDuringFileDrag(t *testing.T) {
 	m := d.metrics()
 	restTop, _ := restLayout(m)
 	d.cursorX = 10
-	d.cursorY = restTop + m.pad + 1.5*m.base // центр второй иконки
+	d.cursorY = slotCenterY(m, restTop, 1) // центр второй иконки
 
 	d.file.active = true
 	d.stepHover()
@@ -287,7 +287,7 @@ func TestDragStartDoesNotJump(t *testing.T) {
 	d.slide.Set([4]float32{1})
 	m := d.metrics()
 	restTop, _ := restLayout(m)
-	d.cursorX, d.cursorY = 20, restTop+m.pad+1.5*m.base
+	d.cursorX, d.cursorY = 20, slotCenterY(m, restTop, 1)
 	p.x, p.y = 20, int(d.cursorY)
 	d.applyBoundsNow()
 	for range 120 {
@@ -391,7 +391,7 @@ func TestDragZoomFollowsDraggedIcon(t *testing.T) {
 	d.slide.Set([4]float32{1})
 	m := d.metrics()
 	restTop, _ := restLayout(m)
-	d.cursorX, d.cursorY = 20, restTop+m.pad+1.5*m.base
+	d.cursorX, d.cursorY = 20, slotCenterY(m, restTop, 1)
 	p.x, p.y = 20, int(d.cursorY)
 	d.applyBoundsNow()
 	for range 120 {
@@ -404,7 +404,7 @@ func TestDragZoomFollowsDraggedIcon(t *testing.T) {
 		t.Fatal("startDrag не начался")
 	}
 	// Ведём иконку вниз, к четвёртому слоту.
-	moveY := restTop + m.pad + 3.5*m.base + d.drag.offY
+	moveY := slotCenterY(m, restTop, 3) + d.drag.offY
 	p.x, p.y = int(ic.x+ic.w/2), int(moveY)
 	d.onIconDrag(1, fairy.DragEvent{Phase: fairy.DragMove, X: ic.x + ic.w/2, Y: moveY})
 	for range 120 {
@@ -450,7 +450,7 @@ func TestFileDragPreviewAndDrop(t *testing.T) {
 	d.applyBoundsNow()
 	m := d.metrics()
 	restTop, _ := restLayout(m)
-	d.cursorX, d.cursorY = 20, restTop+m.pad+1.5*m.base
+	d.cursorX, d.cursorY = 20, slotCenterY(m, restTop, 1)
 	p.x, p.y = 20, int(d.cursorY)
 	before := d.layout()
 	_, oyBefore := d.appliedOrigin()
@@ -470,17 +470,17 @@ func TestFileDragPreviewAndDrop(t *testing.T) {
 	for range 90 {
 		d.stepFilePreview(1.0 / 60)
 	}
-	if diff := absF(d.file.gap - m.base); diff > 1 {
-		t.Fatalf("промежуток не раскрылся: %v (хотели %v)", d.file.gap, m.base)
+	if diff := absF(d.file.gap - m.pitch()); diff > 1 {
+		t.Fatalf("промежуток не раскрылся: %v (хотели %v)", d.file.gap, m.pitch())
 	}
 	if d.file.target != 1 {
 		t.Fatalf("позиция вставки = %d, хотели 1", d.file.target)
 	}
 	preview := d.layout()
-	previewTop := oyBefore + preview.barY
+	previewTop := preview.winTopWork + preview.barY
 	previewIcons := make([]float32, len(preview.icons))
 	for i, ic := range preview.icons {
-		previewIcons[i] = oyBefore + ic.y
+		previewIcons[i] = preview.winTopWork + ic.y
 	}
 	if preview.barH <= before.barH {
 		t.Errorf("панель не выросла под промежуток: %v -> %v", before.barH, preview.barH)
@@ -497,9 +497,8 @@ func TestFileDragPreviewAndDrop(t *testing.T) {
 	if d.file.preview || d.file.active {
 		t.Error("предпросмотр не сброшен после добавления")
 	}
-	_, oyAfter := d.appliedOrigin()
 	after := d.layout()
-	if diff := absF((oyAfter + after.barY) - previewTop); diff > 0.01 {
+	if diff := absF((after.winTopWork + after.barY) - previewTop); diff > 0.01 {
 		t.Errorf("верх панели прыгнул после добавления на %v", diff)
 	}
 	if diff := absF(after.barH - preview.barH); diff > 0.01 {
@@ -508,7 +507,7 @@ func TestFileDragPreviewAndDrop(t *testing.T) {
 	// Старые иконки остались на своих местах, новая — в промежутке.
 	mapping := map[int]int{0: 0, 2: 1, 3: 2}
 	for afterIdx, previewIdx := range mapping {
-		if diff := absF((oyAfter + after.icons[afterIdx].y) - previewIcons[previewIdx]); diff > 0.01 {
+		if diff := absF((after.winTopWork + after.icons[afterIdx].y) - previewIcons[previewIdx]); diff > 0.01 {
 			t.Errorf("иконка %d прыгнула на %v", afterIdx, diff)
 		}
 	}
@@ -712,36 +711,54 @@ func TestLayoutGrowsPanelWithoutMovingWindow(t *testing.T) {
 	m := d.metrics()
 	restTop, _ := restLayout(m)
 	d.cursorX = 10
-	d.cursorY = restTop + m.pad + 1.5*m.base
+	d.cursorY = slotCenterY(m, restTop, 1)
 
 	panelW := m.base + 2*m.pad
-	panelH := 3*m.base + 2*m.pad
+	panelH := panelHeight(m)
 	baseLay := d.layout()
 	baseBounds := d.desiredBounds()
 	if baseLay.barW != panelW || baseLay.barH != panelH {
 		t.Fatalf("в покое подложка %vx%v, хотели %vx%v", baseLay.barW, baseLay.barH, panelW, panelH)
 	}
 
-	// Увеличиваем среднюю иконку — высота подложки растёт синхронно,
-	// ширина остаётся прежней, а вертикальные границы окна не меняются.
+	// Увеличение любой иконки не меняет высоту подложки и границы окна:
+	// резерв и прозрачный запас окна постоянны.
+	checkFixed := func(name string, lay layout, b bounds) {
+		t.Helper()
+		if lay.barW != panelW {
+			t.Errorf("%s: ширина подложки изменилась: %v, хотели %v", name, lay.barW, panelW)
+		}
+		if lay.barH != baseLay.barH {
+			t.Errorf("%s: высота подложки изменилась: %v, была %v", name, lay.barH, baseLay.barH)
+		}
+		if absF(lay.barY+lay.barH/2-(baseLay.barY+baseLay.barH/2)) > 0.01 {
+			t.Errorf("%s: центр подложки сместился: %v -> %v", name, baseLay.barY+baseLay.barH/2, lay.barY+lay.barH/2)
+		}
+		if b.y != baseBounds.y || b.h != baseBounds.h || b.x != baseBounds.x {
+			t.Errorf("%s: окно изменило вертикальные границы: было %+v, стало %+v", name, baseBounds, b)
+		}
+		if lay.barY < 0 || lay.barY+lay.barH > lay.winH {
+			t.Errorf("%s: подложка вышла за окно: barY=%v barH=%v winH=%v", name, lay.barY, lay.barH, lay.winH)
+		}
+		// Иконки идут вплотную с промежутком и не накладываются друг на друга.
+		for i := 1; i < len(lay.icons); i++ {
+			want := lay.icons[i-1].y + lay.icons[i-1].h + m.spacing
+			if absF(lay.icons[i].y-want) > 0.01 {
+				t.Errorf("%s: стык иконок %d: %v, хотели %v", name, i, lay.icons[i].y, want)
+			}
+		}
+		// Иконки могут выступать за подложку, но обязаны помещаться в окно.
+		first := lay.icons[0]
+		last := lay.icons[len(lay.icons)-1]
+		if first.y < -0.01 || last.y+last.h > lay.winH+0.01 {
+			t.Errorf("%s: иконки выходят за окно: %v..%v при winH=%v", name, first.y, last.y+last.h, lay.winH)
+		}
+	}
+
 	d.items.slots[1].size.Set([4]float32{112})
 	lay := d.layout()
 	b := d.desiredBounds()
-	if lay.barW != panelW {
-		t.Errorf("ширина подложки изменилась: %v, хотели %v", lay.barW, panelW)
-	}
-	if lay.barH <= baseLay.barH {
-		t.Errorf("высота подложки не выросла: %v, была %v", lay.barH, baseLay.barH)
-	}
-	if absF(lay.barY+lay.barH/2-(baseLay.barY+baseLay.barH/2)) > 0.01 {
-		t.Errorf("центр подложки сместился: %v -> %v", baseLay.barY+baseLay.barH/2, lay.barY+lay.barH/2)
-	}
-	if b.y != baseBounds.y || b.h != baseBounds.h || b.x != baseBounds.x {
-		t.Errorf("окно изменило вертикальные границы: было %+v, стало %+v", baseBounds, b)
-	}
-	if lay.barY < 0 || lay.barY+lay.barH > lay.winH {
-		t.Errorf("подложка вышла за окно: barY=%v barH=%v winH=%v", lay.barY, lay.barH, lay.winH)
-	}
+	checkFixed("средняя", lay, b)
 	ic := lay.icons[1]
 	if ic.w <= m.base {
 		t.Fatalf("иконка не увеличилась: %v", ic.w)
@@ -751,6 +768,91 @@ func TestLayoutGrowsPanelWithoutMovingWindow(t *testing.T) {
 	}
 	if lay.winW < ic.x+ic.w || lay.winH < ic.y+ic.h {
 		t.Errorf("окно %vx%v не вмещает увеличенную иконку", lay.winW, lay.winH)
+	}
+
+	d.items.slots[1].size.Set([4]float32{m.base})
+	d.items.slots[0].size.Set([4]float32{112})
+	edgeLay := d.layout()
+	checkFixed("верхняя крайняя", edgeLay, d.desiredBounds())
+
+	d.items.slots[0].size.Set([4]float32{m.base})
+	d.items.slots[2].size.Set([4]float32{112})
+	bottomLay := d.layout()
+	checkFixed("нижняя крайняя", bottomLay, d.desiredBounds())
+}
+
+func TestHoverCentralIconsKeepsPanelHeight(t *testing.T) {
+	d, _, _ := newTestDock(t, 6, 300)
+	d.slideTarget = 1
+	d.slide.Set([4]float32{1})
+	d.applyBoundsNow()
+	m := d.metrics()
+	restTop, restBottom := restLayout(m)
+	restH := restBottom - restTop
+	restCenter := (restTop + restBottom) / 2
+
+	d.cursorX = 10
+	center3 := slotCenterY(m, restTop, 2)
+	center4 := slotCenterY(m, restTop, 3)
+
+	// Наводим на третью иконку и даём увеличение досчитаться.
+	d.cursorY = center3
+	d.stepHover()
+	for range 120 {
+		d.stepSizes(1.0 / 60)
+	}
+	startLay := d.layout()
+	_, oy := d.appliedOrigin()
+	outer0 := oy + startLay.icons[0].y + startLay.icons[0].h/2
+	outerLast := startLay.winTopWork + startLay.icons[5].y + startLay.icons[5].h/2
+
+	// Ведём курсор от центра третьей иконки к центру четвёртой: подложка и
+	// крайние иконки неподвижны, локальная группа перекладывается без наложений.
+	for step := 1; step <= 40; step++ {
+		d.cursorY = center3 + (center4-center3)*float32(step)/40
+		d.stepHover()
+		for range 3 {
+			d.stepSizes(1.0 / 60)
+		}
+		lay := d.layout()
+		if absF(lay.barH-restH) > 0.01 {
+			t.Fatalf("высота подложки изменилась на центральной иконке: %v, была %v", lay.barH, restH)
+		}
+		if absF(oy+lay.barY+lay.barH/2-restCenter) > 0.01 {
+			t.Fatalf("центр подложки сместился: %v, хотели %v", oy+lay.barY+lay.barH/2, restCenter)
+		}
+		if c := lay.winTopWork + lay.icons[0].y + lay.icons[0].h/2; absF(c-outer0) > 0.01 {
+			t.Fatalf("верхняя крайняя иконка сдвинулась: %v -> %v", outer0, c)
+		}
+		if c := lay.winTopWork + lay.icons[5].y + lay.icons[5].h/2; absF(c-outerLast) > 0.01 {
+			t.Fatalf("нижняя крайняя иконка сдвинулась: %v -> %v", outerLast, c)
+		}
+		for i := 1; i < len(lay.icons); i++ {
+			want := lay.icons[i-1].y + lay.icons[i-1].h + m.spacing
+			if absF(lay.icons[i].y-want) > 0.01 {
+				t.Fatalf("иконки наложились или разошлись: %d: %v, хотели %v", i, lay.icons[i].y, want)
+			}
+		}
+	}
+	// На крайней иконке подложка тоже остаётся постоянной, а иконка помещается
+	// в пределах окна.
+	d.cursorY = slotCenterY(m, restTop, 0)
+	d.stepHover()
+	for range 120 {
+		d.stepSizes(1.0 / 60)
+	}
+	edge := d.layout()
+	if absF(edge.barH-restH) > 0.01 {
+		t.Errorf("высота подложки изменилась на крайней иконке: %v, была %v", edge.barH, restH)
+	}
+	if edge.icons[0].y < -0.01 || edge.icons[len(edge.icons)-1].y+edge.icons[len(edge.icons)-1].h > edge.winH+0.01 {
+		t.Errorf("крайняя иконка вышла за окно")
+	}
+	for i := 1; i < len(edge.icons); i++ {
+		want := edge.icons[i-1].y + edge.icons[i-1].h + m.spacing
+		if absF(edge.icons[i].y-want) > 0.01 {
+			t.Fatalf("на крайней иконке есть наложение: %d: %v, хотели %v", i, edge.icons[i].y, want)
+		}
 	}
 }
 

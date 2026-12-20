@@ -117,7 +117,7 @@ func (d *Dock) stepDrag(dt float32) bool {
 		return false
 	}
 	m := d.metrics()
-	restTop, restBottom := restLayout(m)
+	restTop, _ := restLayout(m)
 	k := 1 - float32(math.Exp(-float64(dt)/0.07))
 	changed := d.updateDragTarget()
 
@@ -132,7 +132,7 @@ func (d *Dock) stepDrag(dt float32) bool {
 		changed = true
 	}
 
-	_, _, targets := d.dragTargets(m, dr, restTop, restBottom)
+	_, _, targets := d.dragTargets(m, dr, restTop)
 	if smoothPositions(dr.ys, targets, dr.idx, k) {
 		changed = true
 	}
@@ -156,13 +156,7 @@ func (d *Dock) updateDragZoom() {
 		}
 		return
 	}
-	for i, s := range d.items.slots {
-		if i == dr.idx {
-			s.target = dr.size
-			continue
-		}
-		s.target = zoomTarget(m, restTop, dr.y, i)
-	}
+	d.applyZoomTargets(m, restTop, dr.y, dr.idx, dr.size)
 }
 
 // updateDragTarget пересчитывает позицию вставки и признак удаления по
@@ -170,25 +164,16 @@ func (d *Dock) updateDragZoom() {
 func (d *Dock) updateDragTarget() bool {
 	dr := d.drag
 	m := d.metrics()
-	restTop, restBottom := restLayout(m)
+	restTop, _ := restLayout(m)
 	n := len(d.items.slots)
 
 	oldTarget, oldOver := dr.target, dr.overRemove
 	centerX := dr.x - dr.offX
 	centerY := dr.y - dr.offY
 
-	// Границы панели с учётом её текущей высоты: увеличенные иконки
-	// расширяют подложку, поэтому зона удаления считается от неё, а не от
-	// высоты в покое.
-	total := dr.gap
-	for j, s := range d.items.slots {
-		if j != dr.idx {
-			total += clampSize(s.size.Current()[0], m.base, m.zoom)
-		}
-	}
-	panelH := max(total+2*m.pad, m.base+2*m.pad)
-	center := (restTop + restBottom) / 2
-	barTop := center - panelH/2
+	// Подложка имеет постоянную высоту с резервом под увеличение, поэтому
+	// границы зоны удаления не зависят от текущих размеров иконок.
+	barTop, panelH := restTop, panelHeight(m)
 	barRight := m.base + 2*m.pad
 	// Удаление — центр иконки ушёл правее панели или выше/ниже неё с
 	// запасом.

@@ -44,139 +44,16 @@ func bounceOffset(remaining float32) float32 {
 // metrics — параметры раскладки в логических пикселях.
 type metrics struct {
 	base, zoom float32 // размер иконки в покое и под курсором
-	zoomWidth  float32 // радиус зоны увеличения в шагах иконок
+	zoomWidth  float32 // радиус зоны увеличения в шагах слотов
 	pad        float32 // отступ иконок от краёв панели
+	spacing    float32 // промежуток между иконками в покое
 	n          int     // число элементов
 	workW      float32 // размеры рабочей области
 	workH      float32
 }
 
-// restLayout возвращает верх и низ панели в покое: панель стоит по центру
-// рабочей области. Пустой док — квадрат со стороной base + 2*pad.
-func restLayout(m metrics) (top, bottom float32) {
-	h := float32(max(m.n, 1))*m.base + 2*m.pad
-	top = (m.workH - h) / 2
-	return top, top + h
-}
-
-// verticalOverflowMargin — постоянный запас окна сверху и снизу подложки под
-// её рост при увеличении иконок. Сама подложка меняет высоту вместе с
-// иконками, но окно по вертикали остаётся неподвижным.
-func verticalOverflowMargin(m metrics) float32 {
-	if m.n == 0 {
-		return 0
-	}
-	// Запас рассчитан и на перетаскивание: промежуток под иконку и
-	// увеличение соседей дают до 1.5*(zoom-base) прироста с каждой стороны.
-	return 1.5*max(m.zoom-m.base, 0) + 2*m.pad
-}
-
-// zoomTarget возвращает целевой размер иконки index, когда курсор находится
-// на высоте cursorY (логические координаты рабочей области). Увеличение
-// плавно спадает от иконки под курсором к соседним (косинусное окно) и
-// затухает на расстоянии zoomWidth шагов иконки. При максимуме 1.5
-// одновременно увеличиваются не более трёх иконок — подложка меньше
-// «дышит» по высоте при движении курсора.
-func zoomTarget(m metrics, restTop, cursorY float32, index int) float32 {
-	if m.zoom <= m.base {
-		return m.base
-	}
-	radius := m.zoomWidth * m.base
-	center := restTop + m.pad + (float32(index)+0.5)*m.base
-	d := float32(math.Abs(float64(cursorY - center)))
-	if d >= radius {
-		return m.base
-	}
-	k := 0.5 + 0.5*float32(math.Cos(math.Pi*float64(d/radius)))
-	return m.base + (m.zoom-m.base)*k
-}
-
-func zoomTargets(m metrics, restTop, cursorY float32, dst []float32) {
-	for i := range dst {
-		dst[i] = zoomTarget(m, restTop, cursorY, i)
-	}
-}
-
-// flowResult — результат раскладки иконок по их текущим размерам.
-type flowResult struct {
-	barTop  float32   // верх подложки в координатах рабочей области
-	barW    float32   // ширина, нужная под самую большую иконку с отступами
-	barH    float32   // высота подложки (сумма размеров иконок и отступы)
-	relTops []float32 // верх каждой иконки относительно верха подложки
-}
-
-// flowGap раскладывает иконки по размерам sizes с промежутком gap высотой
-// gap перед позицией target (rank среди иконок без skip; skip < 0 — без
-// пропуска). Возвращает верх и высоту подложки и Y иконок в координатах
-// рабочей области.
-func flowGap(m metrics, restTop, restBottom float32, sizes []float32, gap float32, target, skip int) (barTop, barH float32, ys []float32) {
-	n := len(sizes)
-	ys = make([]float32, n)
-	if n == 0 {
-		side := m.base + 2*m.pad
-		panelH := max(gap+2*m.pad, side)
-		center := (restTop + restBottom) / 2
-		return center - panelH/2, panelH, ys
-	}
-	total := gap
-	for j, sz := range sizes {
-		if j != skip {
-			total += sz
-		}
-	}
-	panelH := max(total+2*m.pad, m.base+2*m.pad)
-	center := (restTop + restBottom) / 2
-	barTop = center - panelH/2
-	barH = panelH
-
-	pos := m.pad
-	rank := 0
-	gapInserted := false
-	for j, sz := range sizes {
-		if j == skip {
-			continue
-		}
-		if !gapInserted && rank == target {
-			pos += gap
-			gapInserted = true
-		}
-		ys[j] = barTop + pos
-		pos += sz
-		rank++
-	}
-	return barTop, barH, ys
-}
-
-// flowLayout раскладывает иконки по текущим размерам sizes внутри панели.
-// Стек иконок центрируется относительно центра панели в покое: при росте
-// иконок подложка симметрично увеличивается, а не «прыгает» вслед за
-// курсором. Если все размеры равны base, результат совпадает с раскладкой в
-// покое.
-func flowLayout(m metrics, restTop float32, sizes []float32) flowResult {
-	restH := float32(max(m.n, 1))*m.base + 2*m.pad
-	center := restTop + restH/2
-	if len(sizes) == 0 {
-		side := m.base + 2*m.pad
-		return flowResult{barTop: center - side/2, barW: side, barH: side}
-	}
-	sum, maxS := float32(0), m.base
-	for _, s := range sizes {
-		sum += s
-		maxS = max(maxS, s)
-	}
-	res := flowResult{
-		barW:    maxS + 2*m.pad,
-		barH:    sum + 2*m.pad,
-		relTops: make([]float32, len(sizes)),
-	}
-	res.barTop = center - res.barH/2
-	pos := float32(0)
-	for i, s := range sizes {
-		res.relTops[i] = m.pad + pos
-		pos += s
-	}
-	return res
-}
+// pitch возвращает шаг между центрами соседних слотов.
+func (m metrics) pitch() float32 { return m.base + m.spacing }
 
 // labelWidth оценивает ширину плашки подписи. Точно измерить текст до
 // отрисовки нельзя, поэтому складываем примерную ширину символов Tahoma 13 px
@@ -233,16 +110,19 @@ func (z activationZone) contains(x, y int) bool {
 
 // dropIndex вычисляет позицию вставки (0..n) для курсора на высоте y:
 // верхняя половина слота i — вставка перед i, нижняя — после i.
-// iconTop — верх первой иконки в покое (restTop + pad).
-func dropIndex(y, iconTop, base float32, n int) int {
-	idx := int(math.Round(float64((y - iconTop) / base)))
+// iconTop — верх первой иконки в покое (restContentTop), spacing — промежуток
+// между иконками.
+func dropIndex(y, iconTop, base, spacing float32, n int) int {
+	pitch := base + spacing
+	idx := int(math.Floor(float64((y-iconTop-base/2)/pitch))) + 1
 	return min(max(idx, 0), n)
 }
 
-// clampSize ограничивает размер иконки: не меньше базового и не больше
-// максимального с небольшим запасом на упругий перелёт пружины.
+// clampSize ограничивает размер иконки базовым и максимальным размером.
+// Упругий перелёт пружины сверх zoom срезается: он меньше процента delta и
+// визуально незаметен, зато не требует лишнего резерва высоты подложки.
 func clampSize(v, base, zoom float32) float32 {
-	return min(max(v, base), max(base, zoom*1.25))
+	return min(max(v, base), max(base, zoom))
 }
 
 // approach экспоненциально приближает cur к target за шаг с коэффициентом k.

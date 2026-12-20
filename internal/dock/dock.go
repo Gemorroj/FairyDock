@@ -80,8 +80,9 @@ type Dock struct {
 	items *itemList
 	icons *iconStore
 
-	hoverIdx  int  // индекс иконки под курсором или -1
-	dragMoved bool // курсор перетаскивания сдвинулся с прошлого кадра
+	hoverIdx  int       // индекс иконки под курсором или -1
+	dragMoved bool      // курсор перетаскивания сдвинулся с прошлого кадра
+	zoomBuf   []float32 // переиспользуемый буфер целевых размеров иконок
 
 	cursorX, cursorY float32 // курсор в логических координатах рабочей области
 
@@ -249,6 +250,7 @@ func (d *Dock) metrics() metrics {
 		zoom:      d.cfg.ZoomSize,
 		zoomWidth: d.cfg.ZoomWidth,
 		pad:       d.cfg.Padding,
+		spacing:   d.cfg.Spacing,
 		n:         len(d.items.slots),
 		workW:     float32(d.work.Width()) / d.scale,
 		workH:     float32(d.work.Height()) / d.scale,

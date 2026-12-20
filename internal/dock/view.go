@@ -86,63 +86,58 @@ type layout struct {
 
 // layout вычисляет текущую раскладку дока: панель, иконки и подпись.
 //
-// Ширина подложки фиксированная, высота растёт и сжимается вместе с
-// иконками симметрично относительно центра. Окно по вертикали неподвижно
-// (запас verticalOverflowMargin), а по ширине прозрачно расширяется вправо
-// под вылезающие иконки и подпись.
+// Ширина подложки фиксированная, высота — стек иконок в покое плюс
+// постоянный половинный резерв под увеличение (zoomReserve). При увеличении
+// иконки чуть выступают за неё сверху/снизу и сильнее вправо, как в
+// RocketDock. Окно по вертикали неподвижно (прозрачный запас
+// zoomOverflowMargin), а по ширине прозрачно расширяется вправо под
+// вылезающие иконки и подпись.
 func (d *Dock) layout() layout {
 	m := d.metrics()
 	restTop, restBottom := restLayout(m)
 	if d.drag != nil {
-		return d.dockDragLayout(m, restTop, restBottom)
+		return d.dockDragLayout(m, restTop)
 	}
 
 	base := m.base
 	sizes, maxSz := d.slotSizes(m)
 
-	var (
-		barTopW float32
-		barH    float32
-		iconY   []float32
-	)
-	if d.file.preview || d.file.active {
-		var targetYs []float32
-		barTopW, barH, targetYs = flowGap(m, restTop, restBottom, sizes, d.file.gap, d.file.target, -1)
-		iconY = targetYs
-		if len(d.file.ys) == len(sizes) {
-			iconY = d.file.ys
-		}
-	} else {
-		fl := flowLayout(m, restTop, sizes)
-		barTopW, barH = fl.barTop, fl.barH
-		iconY = make([]float32, len(sizes))
-		for i := range sizes {
-			iconY[i] = barTopW + fl.relTops[i]
-		}
+	// Обычное наведение и вставка файлов отличаются только промежутком.
+	var gap float32
+	var target int
+	filePreview := d.file.preview || d.file.active
+	if filePreview {
+		gap, target = d.file.gap, d.file.target
+	}
+	pl := arrangeIcons(m, restTop, sizes, gap, target, -1)
+	barTopW, barH, iconY := pl.barTop, pl.barH, pl.tops
+	if filePreview && len(d.file.ys) == len(sizes) {
+		iconY = d.file.ys
 	}
 
-	// Ширина подложки фиксированная, высота меняется синхронно с иконками
-	// (barH). Подложка растёт симметрично относительно своего центра,
-	// поэтому при движении курсора по средним иконкам её центр и высота
-	// остаются ровными без вертикального дрожания. Окно по вертикали
-	// неподвижно, по ширине расширяется вправо под иконки и подпись.
+	// Ширина подложки фиксированная, высота постоянная (barH меняется только
+	// под временный промежуток file drop). Окно по вертикали неподвижно, по
+	// ширине расширяется вправо под иконки и подпись.
 	panelW := base + 2*m.pad
-	panelH := float32(max(len(sizes), 1))*base + 2*m.pad
-	margin := layoutMargin(m, barH, panelH)
+	margin := layoutMargin(m, restTop, restBottom, barTopW, barH)
+	// Верх окна выравниваем по физическому пикселю заранее: те же координаты
+	// увидит appliedOrigin, поэтому локальные Y иконок и drag не разойдутся
+	// с окном на долю пикселя.
+	winTopWork := d.alignedTop(restTop - margin)
 	lay := layout{
 		barX:       0,
-		barY:       barTopW - (restTop - margin),
+		barY:       barTopW - winTopWork,
 		barW:       panelW,
 		barH:       barH,
-		winTopWork: restTop - margin,
+		winTopWork: winTopWork,
 		winW:       max(maxSz+2*m.pad, panelW),
-		winH:       panelH + 2*margin,
+		winH:       panelHeight(m) + 2*margin,
 	}
 	lay.icons = make([]placedIcon, len(sizes))
 	for i, sz := range sizes {
 		lay.icons[i] = placedIcon{
 			slot: i,
-			x:    m.pad + bounceOffset(d.items.slots[i].bounce),
+			x:    m.pad + iconShiftX(m, sz) + bounceOffset(d.items.slots[i].bounce),
 			y:    iconY[i] - lay.winTopWork,
 			w:    sz,
 			h:    sz,
@@ -175,11 +170,16 @@ func (d *Dock) slotSizes(m metrics) (sizes []float32, maxSz float32) {
 	return sizes, maxSz
 }
 
-// layoutMargin — вертикальный запас окна под текущую высоту подложки.
-func layoutMargin(m metrics, barH, panelH float32) float32 {
-	margin := verticalOverflowMargin(m)
-	if extra := (barH - panelH) / 2; extra > margin-m.pad {
-		margin = extra + m.pad
+// layoutMargin — вертикальный запас окна: постоянный выступ увеличенного
+// стека за подложку (zoomOverflowMargin) и временный промежуток file drop.
+func layoutMargin(m metrics, restTop, restBottom, barTop, barH float32) float32 {
+	baseMargin := max(m.pad, zoomOverflowMargin(m))
+	margin := baseMargin
+	if need := restTop - barTop + baseMargin; need > margin {
+		margin = need
+	}
+	if need := barTop + barH - restBottom + baseMargin; need > margin {
+		margin = need
 	}
 	return margin
 }
@@ -187,15 +187,15 @@ func layoutMargin(m metrics, barH, panelH float32) float32 {
 // dockDragLayout раскладывает основной компактный док при перетаскивании
 // иконки. Окно остаётся обычного размера (без рывка), перетаскиваемая иконка
 // остаётся в дереве для fairy, но рисуется в отдельном окне-оверлее.
-func (d *Dock) dockDragLayout(m metrics, restTop, restBottom float32) layout {
+func (d *Dock) dockDragLayout(m metrics, restTop float32) layout {
 	dr := d.drag
 	n := len(d.items.slots)
 	barW := m.base + 2*m.pad
-	barTopW, barH, _ := d.dragTargets(m, dr, restTop, restBottom)
+	barTopW, barH, _ := d.dragTargets(m, dr, restTop)
+	restBottom := restTop + panelHeight(m)
 
-	panelH := float32(max(n, 1))*m.base + 2*m.pad
-	margin := layoutMargin(m, barH, panelH)
-	winTopWork := restTop - margin
+	margin := layoutMargin(m, restTop, restBottom, barTopW, barH)
+	winTopWork := d.alignedTop(restTop - margin)
 	sizes, maxSz := d.slotSizes(m)
 	winW := max(maxSz+2*m.pad, barW)
 	if dr.slideW > winW {
@@ -208,7 +208,7 @@ func (d *Dock) dockDragLayout(m metrics, restTop, restBottom float32) layout {
 		barH:       barH,
 		winTopWork: winTopWork,
 		winW:       winW,
-		winH:       panelH + 2*margin,
+		winH:       panelHeight(m) + 2*margin,
 		icons:      make([]placedIcon, n),
 	}
 
@@ -226,7 +226,7 @@ func (d *Dock) dockDragLayout(m metrics, restTop, restBottom float32) layout {
 		if j < len(dr.ys) {
 			y = dr.ys[j] - winTopWork
 		}
-		x := m.pad + bounceOffset(s.bounce)
+		x := m.pad + iconShiftX(m, sz) + bounceOffset(s.bounce)
 		lay.icons[j] = placedIcon{
 			slot: j,
 			x:    x,
@@ -277,9 +277,10 @@ func (d *Dock) dragLabel(m metrics, dr *dragState, ic placedIcon) *placedLabel {
 // dragTargets вычисляет высоту подложки, её верх и целевые Y иконок при
 // перетаскивании. Между иконками оставляется промежуток высотой dr.gap в
 // позиции dr.target; при удалении он плавно сжимается до нуля.
-func (d *Dock) dragTargets(m metrics, dr *dragState, restTop, restBottom float32) (barTop, barH float32, targetYs []float32) {
+func (d *Dock) dragTargets(m metrics, dr *dragState, restTop float32) (barTop, barH float32, targetYs []float32) {
 	sizes, _ := d.slotSizes(m)
-	return flowGap(m, restTop, restBottom, sizes, dr.gap, dr.target, dr.idx)
+	pl := arrangeIcons(m, restTop, sizes, dr.gap, dr.target, dr.idx)
+	return pl.barTop, pl.barH, pl.tops
 }
 
 // View строит дерево элементов fairy. Порядок и число детей корня постоянны
