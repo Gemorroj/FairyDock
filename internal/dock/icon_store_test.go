@@ -3,11 +3,14 @@ package dock
 import (
 	"fmt"
 	"image"
+	"io"
+	"log/slog"
 	"testing"
 )
 
 func TestIconStoreQueueDoesNotDropRequests(t *testing.T) {
-	s := newIconStore(func(string) (image.Image, error) { return nil, nil })
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := newIconStore(func(string) (image.Image, error) { return nil, nil }, logger)
 	for i := range 300 {
 		s.request(fmt.Sprintf(`C:\app%d.exe`, i))
 	}

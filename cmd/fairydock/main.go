@@ -2,7 +2,7 @@
 package main
 
 import (
-	"log"
+	"log/slog"
 	"os"
 
 	"github.com/Gemorroj/FairyDock/internal/app"
@@ -11,8 +11,9 @@ import (
 
 func main() {
 	if err := app.Run(); err != nil {
+		console := slog.New(slog.NewTextHandler(os.Stderr, nil))
+		console.Error("ошибка запуска", "err", err)
 		// У GUI-программы может не быть консоли — показываем ошибку окном.
-		log.Println(err)
 		win32.ErrorBox("FairyDock", err.Error())
 		os.Exit(1)
 	}

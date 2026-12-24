@@ -1,7 +1,8 @@
 package dock
 
 import (
-	"log"
+	"context"
+	"log/slog"
 	"math"
 	"time"
 
@@ -197,11 +198,14 @@ func (d *Dock) frameTick(dt float32) bool {
 		d.ticking.Store(false)
 		return false
 	}
-	if d.debug {
+	if d.log.Enabled(context.Background(), slog.LevelDebug) {
 		lay := d.layout()
-		log.Printf("кадр: курсор=(%.1f,%.1f) окно=(%d,%d %dx%d) желаемое=%+v slide=%.3f hover=%d панель=(%.1f,%.1f %.1fx%.1f) окно лог=%.1fx%.1f",
-			d.cursorX, d.cursorY, d.winX, d.winY, d.winW, d.winH, d.desiredBounds(),
-			d.slide.Current()[0], d.hoverIdx, lay.barX, lay.barY, lay.barW, lay.barH, lay.winW, lay.winH)
+		d.log.Debug("кадр",
+			"cursor_x", d.cursorX, "cursor_y", d.cursorY,
+			"win_x", d.winX, "win_y", d.winY, "win_w", d.winW, "win_h", d.winH,
+			"desired", d.desiredBounds(), "slide", d.slide.Current()[0], "hover", d.hoverIdx,
+			"bar_x", lay.barX, "bar_y", lay.barY, "bar_w", lay.barW, "bar_h", lay.barH,
+			"win_log_w", lay.winW, "win_log_h", lay.winH)
 	}
 	return true
 }
@@ -449,7 +453,7 @@ func (d *Dock) desiredBounds() bounds {
 func (d *Dock) setBounds(b bounds) {
 	d.winX, d.winY, d.winW, d.winH = b.x, b.y, b.w, b.h
 	if err := d.pf.SetClientRect(d.w.HWND(), b.x, b.y, b.w, b.h); err != nil {
-		log.Printf("окно дока: %v", err)
+		d.log.Error("окно дока", "err", err)
 	}
 }
 
@@ -478,7 +482,7 @@ func (d *Dock) syncBoundsFromTick() {
 	if b.w == d.winW && b.h == d.winH {
 		d.winX, d.winY = b.x, b.y
 		if err := d.pf.SetClientRect(d.w.HWND(), b.x, b.y, b.w, b.h); err != nil {
-			log.Printf("окно дока: %v", err)
+			d.log.Error("окно дока", "err", err)
 		}
 		return
 	}

@@ -4,7 +4,7 @@ package dock
 import (
 	"fmt"
 	"image"
-	"log"
+	"log/slog"
 	"math"
 	"os"
 	"sync/atomic"
@@ -70,6 +70,9 @@ type Dock struct {
 	w   window
 	pf  platform
 	cfg *config.Config
+	log *slog.Logger // component=dock
+	// dragLog — отдельный неймспейс для отладочных записей перетаскивания.
+	dragLog *slog.Logger // component=drag
 	// cfgPath — путь к config.json для сохранения изменений списка.
 	cfgPath string
 
@@ -107,18 +110,16 @@ type Dock struct {
 	activatePending atomic.Bool                    // наблюдатель уже попросил показать док
 	wakePending     atomic.Bool                    // наблюдатель уже попросил разбудить тик
 	zone            atomic.Pointer[activationZone] // полоса активации у края экрана
-
-	debug bool // подробный лог кадров (переменная окружения FAIRYDOCK_DEBUG)
 }
 
 // New создаёт состояние дока для окна w и настроек cfg. Окно должно быть уже
 // создано (fairy.NewWindow) и ещё не показано. Вызывать на UI-потоке.
-func New(w *fairy.Window, cfg *config.Config, cfgPath string) *Dock {
+func New(w *fairy.Window, cfg *config.Config, cfgPath string, logger *slog.Logger) *Dock {
 	var win window
 	if w != nil {
 		win = w
 	}
-	return newDock(win, win32Platform{}, icons.Extract, cfg, cfgPath)
+	return newDock(win, win32Platform{}, icons.Extract, cfg, cfgPath, logger)
 }
 
 // SetOverlay задаёт небольшое вспомогательное окно для перетаскиваемой
@@ -183,18 +184,22 @@ func (d *Dock) CloseSettings() {
 
 // newDock создаёт Dock с явными зависимостями; используется в тестах с
 // поддельными окном и платформой.
-func newDock(w window, pf platform, extract func(string) (image.Image, error), cfg *config.Config, cfgPath string) *Dock {
-	icons := newIconStore(extract)
+func newDock(w window, pf platform, extract func(string) (image.Image, error), cfg *config.Config, cfgPath string, logger *slog.Logger) *Dock {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	icons := newIconStore(extract, logger.With("component", "icons"))
 	d := &Dock{
 		w:        w,
 		pf:       pf,
 		cfg:      cfg,
+		log:      logger.With("component", "dock"),
+		dragLog:  logger.With("component", "drag"),
 		cfgPath:  cfgPath,
 		items:    newItemList(cfg, icons),
 		icons:    icons,
 		hoverIdx: -1,
 		slide:    motion.NewTrack(1, 0.001),
-		debug:    os.Getenv("FAIRYDOCK_DEBUG") != "",
 	}
 	d.slide.Set([4]float32{0})
 	return d
@@ -223,7 +228,7 @@ func (d *Dock) Start() error {
 	if exe, err := os.Executable(); err == nil {
 		d.exePath = exe
 	}
-	log.Printf("старт: масштаб %.3f, рабочая область %+v", d.scale, work)
+	d.log.Info("старт", "scale", d.scale, "work", work)
 	if d.overlay.win != nil {
 		d.initOverlay()
 	}
@@ -271,7 +276,7 @@ func (d *Dock) launch(idx int) {
 
 func (d *Dock) launchPath(path string) {
 	if err := d.pf.ShellOpen(path); err != nil {
-		log.Printf("запуск %q: %v", path, err)
+		d.log.Error("запуск", "path", path, "err", err)
 	}
 }
 
@@ -324,7 +329,7 @@ func (d *Dock) popup(pe fairy.PointerEvent, items []fairy.MenuItem) {
 		}
 	}()
 	if err := d.w.PopupMenu(pe.X, pe.Y, items); err != nil {
-		log.Printf("контекстное меню: %v", err)
+		d.log.Error("контекстное меню", "err", err)
 	}
 }
 
@@ -380,7 +385,7 @@ func (d *Dock) afterItemsChanged() {
 // изменения попробуют сохранить файл ещё раз.
 func (d *Dock) saveConfig() {
 	if err := config.Save(d.cfgPath, d.cfg); err != nil {
-		log.Printf("сохранение настроек: %v", err)
+		d.log.Error("сохранение настроек", "err", err)
 	}
 }
 

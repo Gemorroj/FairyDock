@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"io"
+	"log/slog"
 	"path/filepath"
 	"testing"
 
@@ -121,7 +123,8 @@ func newTestDock(t *testing.T, n, hideDelayMs int) (*Dock, *fakeWindow, *fakePla
 	}
 	w := &fakeWindow{scale: 1}
 	p := &fakePlatform{work: win32.Rect{Right: 1000, Bottom: 1000}, cursorOK: true, x: 500, y: 500}
-	d := newDock(w, p, func(string) (image.Image, error) { return nil, errors.New("нет значка") }, cfg, "")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	d := newDock(w, p, func(string) (image.Image, error) { return nil, errors.New("нет значка") }, cfg, "", logger)
 	d.scale = 1
 	d.work = p.work
 	return d, w, p

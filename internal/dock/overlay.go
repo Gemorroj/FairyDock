@@ -1,7 +1,6 @@
 package dock
 
 import (
-	"log"
 	"math"
 
 	"github.com/myparsleycat/fairy"
@@ -63,7 +62,7 @@ func (d *Dock) moveOverlay(b bounds) {
 	}
 	d.overlay.winRect = b
 	if err := d.pf.SetClientRect(d.overlay.win.HWND(), b.x, b.y, b.w, b.h); err != nil {
-		log.Printf("окно перетаскивания: %v", err)
+		d.log.Error("окно перетаскивания", "err", err)
 	}
 }
 

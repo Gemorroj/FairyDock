@@ -1,6 +1,8 @@
 package dock
 
 import (
+	"io"
+	"log/slog"
 	"math"
 	"testing"
 
@@ -469,7 +471,8 @@ func TestLabelWidth(t *testing.T) {
 func TestIdleAfterSettle(t *testing.T) {
 	cfg := config.Default()
 	cfg.Items = []config.Item{{Path: `C:\a.exe`}, {Path: `C:\b.exe`}, {Path: `C:\c.exe`}}
-	d := New(nil, cfg, "")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	d := New(nil, cfg, "", logger)
 	d.scale = 1
 	d.work = win32.Rect{Right: 1000, Bottom: 1392}
 	d.slideTarget = 1

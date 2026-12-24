@@ -2,7 +2,7 @@ package dock
 
 import (
 	"image"
-	"log"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +15,7 @@ import (
 // защищена мьютексом, потому что её читает воркер.
 type iconStore struct {
 	extract func(string) (image.Image, error)
+	log     *slog.Logger
 
 	icons   map[string]*fairy.Image // кэш иконок по пути в нижнем регистре
 	pending map[string]bool         // иконки, которые ещё загружаются
@@ -24,9 +25,10 @@ type iconStore struct {
 	wake  chan struct{}
 }
 
-func newIconStore(extract func(string) (image.Image, error)) *iconStore {
+func newIconStore(extract func(string) (image.Image, error), logger *slog.Logger) *iconStore {
 	return &iconStore{
 		extract: extract,
+		log:     logger,
 		icons:   make(map[string]*fairy.Image),
 		pending: make(map[string]bool),
 		wake:    make(chan struct{}, 1),
@@ -47,7 +49,7 @@ func (s *iconStore) worker(deliver func(path string, img image.Image)) {
 		}
 		img, err := s.extract(path)
 		if err != nil {
-			log.Printf("значок %q: %v", path, err)
+			s.log.Error("значок", "path", path, "err", err)
 			img = nil
 		}
 		p, result := path, img

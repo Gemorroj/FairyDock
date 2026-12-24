@@ -4,7 +4,7 @@ package app
 import (
 	_ "embed"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -31,10 +31,10 @@ func Run() (err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("каталог настроек %s: %w", dir, err)
 	}
-	closeLog := setupLog(dir)
+	logger, closeLog := setupLog(dir)
 	defer func() {
 		if err != nil {
-			log.Printf("ошибка запуска: %v", err)
+			logger.Error("ошибка запуска", "err", err)
 		}
 		closeLog()
 	}()
@@ -144,7 +144,7 @@ func Run() (err error) {
 		if err := win32.DockWindowStyle(overlay.HWND()); err != nil {
 			return fmt.Errorf("стиль окна перетаскивания: %w", err)
 		}
-		d = dock.New(w, cfg, cfgPath)
+		d = dock.New(w, cfg, cfgPath, logger)
 		d.SetOverlay(overlay)
 		d.SetSettings(settings)
 		if err := d.Start(); err != nil {
@@ -162,20 +162,22 @@ func Run() (err error) {
 
 // setupLog направляет лог в %APPDATA%\FairyDock\fairydock.log: у GUI-программы
 // нет консоли, а ошибки запуска и загрузки значков стоит сохранять. Файл
-// перезаписывается при каждом старте.
-func setupLog(dir string) (closeLog func()) {
-	prevWriter := log.Writer()
-	prevFlags := log.Flags()
+// перезаписывается при каждом старте. FAIRYDOCK_DEBUG=1 включает отладочные
+// записи. Возвращает логгер и функцию, закрывающую файл.
+func setupLog(dir string) (logger *slog.Logger, closeLog func()) {
+	level := slog.LevelInfo
+	if os.Getenv("FAIRYDOCK_DEBUG") != "" {
+		level = slog.LevelDebug
+	}
+	opts := &slog.HandlerOptions{Level: level}
 	f, err := os.OpenFile(filepath.Join(dir, "fairydock.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
-		log.Printf("лог-файл недоступен: %v", err)
-		return func() {}
+		logger = slog.New(slog.NewTextHandler(os.Stderr, opts))
+		logger.Error("лог-файл недоступен", "err", err)
+		return logger, func() {}
 	}
-	log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
-	log.SetOutput(f)
-	return func() {
-		log.SetOutput(prevWriter)
-		log.SetFlags(prevFlags)
+	logger = slog.New(slog.NewTextHandler(f, opts))
+	return logger, func() {
 		_ = f.Close()
 	}
 }

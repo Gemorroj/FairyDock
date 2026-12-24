@@ -1,7 +1,6 @@
 package dock
 
 import (
-	"log"
 	"math"
 
 	"github.com/myparsleycat/fairy"
@@ -33,10 +32,11 @@ func (d *Dock) onIconDrag(idx int, ev fairy.DragEvent) bool {
 		d.drag.x, d.drag.y = wx, wy
 		d.updateDragTarget()
 		d.dragMoved = true
-		if d.debug {
-			log.Printf("drag: движение ev=(%.1f,%.1f) work=(%.1f,%.1f) окно=(%d,%d %dx%d) цель=%d удаление=%v",
-				ev.X, ev.Y, wx, wy, d.winX, d.winY, d.winW, d.winH, d.drag.target, d.drag.overRemove)
-		}
+		d.dragLog.Debug("движение",
+			"ev_x", ev.X, "ev_y", ev.Y,
+			"work_x", wx, "work_y", wy,
+			"win_x", d.winX, "win_y", d.winY, "win_w", d.winW, "win_h", d.winH,
+			"target", d.drag.target, "over_remove", d.drag.overRemove)
 		// Отрисовка идёт по кадру в frameTick, чтобы несколько событий мыши
 		// не перерисовывали окна несколько раз между кадрами.
 		return false
@@ -101,10 +101,12 @@ func (d *Dock) startDrag(idx int, ev fairy.DragEvent) bool {
 	d.applyBoundsNow()
 	d.showOverlay()
 	d.w.Update()
-	if d.debug {
-		log.Printf("drag: старт idx=%d ev=(%.1f,%.1f) work=(%.1f,%.1f) окно=(%d,%d %dx%d) цель=%d удаление=%v",
-			idx, ev.X, ev.Y, wx, wy, d.winX, d.winY, d.winW, d.winH, d.drag.target, d.drag.overRemove)
-	}
+	d.dragLog.Debug("старт",
+		"idx", idx,
+		"ev_x", ev.X, "ev_y", ev.Y,
+		"work_x", wx, "work_y", wy,
+		"win_x", d.winX, "win_y", d.winY, "win_w", d.winW, "win_h", d.winH,
+		"target", d.drag.target, "over_remove", d.drag.overRemove)
 	return true
 }
 
@@ -218,10 +220,11 @@ func (d *Dock) endDrag(ev fairy.DragEvent) bool {
 	d.updateDragTarget()
 	canceled := ev.Canceled
 	overRemove, target, idx := dr.overRemove, dr.target, dr.idx
-	if d.debug {
-		log.Printf("drag: конец ev=(%.1f,%.1f) work=(%.1f,%.1f) окно=(%d,%d %dx%d) idx=%d цель=%d удаление=%v отмена=%v",
-			ev.X, ev.Y, wx, wy, d.winX, d.winY, d.winW, d.winH, idx, target, overRemove, canceled)
-	}
+	d.dragLog.Debug("конец",
+		"ev_x", ev.X, "ev_y", ev.Y,
+		"work_x", wx, "work_y", wy,
+		"win_x", d.winX, "win_y", d.winY, "win_w", d.winW, "win_h", d.winH,
+		"idx", idx, "target", target, "over_remove", overRemove, "canceled", canceled)
 
 	var ghost *ghostState
 	if !canceled && overRemove && idx >= 0 && idx < len(d.items.slots) {

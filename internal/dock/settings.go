@@ -2,7 +2,6 @@ package dock
 
 import (
 	"fmt"
-	"log"
 	"os"
 
 	"github.com/myparsleycat/fairy"
@@ -114,7 +113,7 @@ func (d *Dock) setAutostart(on bool) {
 		d.exePath = path
 	}
 	if err := d.pf.SetAutostart(on, path); err != nil {
-		log.Printf("автозагрузка: %v", err)
+		d.log.Error("автозагрузка", "err", err)
 		return
 	}
 	d.cfg.Autostart = on
